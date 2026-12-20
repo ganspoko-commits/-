@@ -49,3 +49,26 @@ select * from public.events where fingerprint = '<fingerprint>' order by occurre
 - Тихой установки APK нет: установка идёт через PackageInstaller и требует подтверждения пользователя.
 - Приложения должны быть зарегистрированы верифицированным разработчиком (Android Developer Console), требование вводится по регионам с 30.09.2026 и глобально с 2027 года.
 - Google Play пока не используется, поэтому самообновление из приложения допустимо.
+
+
+## Карта кода приложения (этап 2)
+
+Один модуль `app`, пакет `app.platform.base`:
+
+- `core/`: `AppContainer` (ручная сборка зависимостей), `SupabaseHttp` (единый сетевой слой), `AppLog` (логирование, этап 3 заменит реализацию), `Hashing`.
+- `auth/`: вход и регистрация по коду приглашения (Supabase Auth по REST), `SessionStore` (сессия шифруется ключом AndroidKeyStore), `AuthViewModel`, `AuthScreen`.
+- `updater/`: `UpdateManager` (проверка, загрузка, проверка SHA-256 и подписи, установка), `ReleasesRepository`, `ApkDownloader` (с докачкой), `ApkVerifier`, `ApkInstaller` (PackageInstaller), `UpdateCheckWorker` (WorkManager, раз в 6 часов), `UpdateNotifier`.
+- `ui/`: `AppRoot` (навигация, маршруты в `Routes`), `HomeScreen`, `ChangelogScreen`, `AppTheme`.
+
+Подробности и принятые решения: `docs/ARCHITECTURE.md`. Порядок проверки на устройстве: `docs/TESTING.md`.
+
+## Правила для кода
+
+- Логику, не зависящую от Android (разбор ответов, версии, хэши, сопоставление ошибок), держать в чистых объектах и покрывать тестами в `app/src/test`. Запуск: `gradle :app:testReleaseUnitTest`. CI запускает тесты перед сборкой: упавший тест останавливает выпуск.
+- Токены, пароли, коды приглашения и почту в логи не писать.
+- Новые таблицы Supabase требуют не только RLS-политики, но и явного `GRANT` нужной роли (права по умолчанию не выдаются).
+
+## Релизы и changelog
+
+- Сообщение коммита в `main` становится описанием релиза. Первая строка показывается тестировщику в уведомлении и на экране обновления, поэтому пишите её понятным человеку языком без служебных слов.
+- Версия `0.1.N` и `versionCode` равны номеру запуска workflow (см. `.github/workflows/build.yml`).

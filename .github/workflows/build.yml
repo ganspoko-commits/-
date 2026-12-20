@@ -51,13 +51,14 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      # Юнит-тесты идут первыми: упавший тест останавливает сборку, APK не публикуется.
+      - name: Test and build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: >
-          gradle :app:assembleRelease --no-daemon --stacktrace
+          gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
           -PappChannel="$CHANNEL"
           -PappVersionCode="$VERSION_CODE"
           -PappVersionName="$VERSION_NAME"

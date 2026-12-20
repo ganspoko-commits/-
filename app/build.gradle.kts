@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // Параметры приходят из CI: -PappChannel=beta|stable -PappVersionCode=N -PappVersionName=X.Y.Z
@@ -22,6 +23,10 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "CHANNEL", "\"$appChannel\"")
+        // Публичные по замыслу значения: защита держится на RLS и коде приглашения.
+        // Секретный ключ (sb_secret_*) в приложение попадать не должен.
+        buildConfigField("String", "SUPABASE_URL", "\"https://ebagmaioqvzmyybovkyz.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_fKN1dHa5spBt_jP-aXoXdg_BYAEI0cw\"")
     }
 
     // Ключ подписи берётся из переменных окружения (в CI из GitHub Secrets).
@@ -59,8 +64,14 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
+
     lint {
-        // Этап 1: lint не блокирует сборку. Включить вместе с тестами на следующих этапах.
+        // lint не блокирует сборку. Включить отдельной задачей после стабилизации.
         checkReleaseBuilds = false
     }
 }
@@ -71,4 +82,13 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 }
