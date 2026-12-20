@@ -1,0 +1,18 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Секреты и ключи подписи: никогда не коммитить
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+secrets/
