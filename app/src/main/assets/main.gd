@@ -24,6 +24,14 @@ var _knob: Panel
 var _run := false
 var _crouch := false
 var _jump := false
+var _touch_crouch := false
+var _touch_run := false
+var _jump_button: Button
+var _run_button: Button
+var _crouch_button: Button
+var _anim: AnimationPlayer
+var _clips := {}
+var _asset_model: Node3D
 
 func _ready() -> void:
     _build_environment()
@@ -39,7 +47,11 @@ func _process(delta: float) -> void:
     _pivot.rotation = Vector3(_pitch, _yaw, 0)
 
 func _physics_process(delta: float) -> void:
-    var direction := Vector3(_move.x, 0, _move.y).rotated(Vector3.UP, _yaw)
+    var keyboard := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
+    var movement := (_move + keyboard).limit_length()
+    _run = _touch_run or Input.is_physical_key_pressed(KEY_SHIFT)
+    _set_crouch(_touch_crouch or Input.is_physical_key_pressed(KEY_CTRL))
+    var direction := Vector3(movement.x, 0, movement.y).rotated(Vector3.UP, _yaw)
     var speed := 1.5 if _crouch else (6.0 if _run else 3.0)
     _player.velocity.x = direction.x * speed
     _player.velocity.z = direction.z * speed
@@ -54,28 +66,65 @@ func _physics_process(delta: float) -> void:
     var moving := direction.length() > 0.05 and _player.is_on_floor()
     _phase += delta * (12.0 if _run else 7.0) if moving else 0.0
     var swing := sin(_phase) * (0.85 if _run else 0.5) if moving else 0.0
-    for i in range(2):
+    for i in range(_legs.size()):
         var sign_value := 1.0 if i == 0 else -1.0
         _legs[i].rotation.x = lerpf(_legs[i].rotation.x, swing * sign_value, minf(delta * 15, 1))
         _arms[i].rotation.x = lerpf(_arms[i].rotation.x, -swing * sign_value, minf(delta * 15, 1))
-    _model.scale.y = lerpf(_model.scale.y, 0.66 if _crouch else 1.0, minf(delta * 12, 1))
+    _animate_asset(moving)
+    _model.scale.y = lerpf(_model.scale.y, 0.66 if _crouch and _asset_model == null else 1.0, minf(delta * 12, 1))
     if _player.position.y < FALL_LIMIT:
         _player.position = Vector3(0, 0.1, 0)
         _player.velocity = Vector3.ZERO
         _pivot.position = _player.position + Vector3.UP * 1.4
 
-func _unhandled_input(event: InputEvent) -> void:
-    if event is InputEventScreenTouch:
+func _input(event: InputEvent) -> void:
+    if event is InputEventKey:
+        if event.pressed and not event.echo:
+            if event.physical_keycode == KEY_SPACE:
+                _jump = true
+            elif event.physical_keycode == KEY_ESCAPE:
+                Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    elif event is InputEventMouseButton:
+        if event.device != -1 and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+            Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+    elif event is InputEventMouseMotion:
+        if event.device != -1 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+            _look(event.relative)
+    elif event is InputEventScreenTouch:
         var touch := event as InputEventScreenTouch
-        if touch.pressed and _look_id == -1:
-            _look_id = touch.index
-        elif not touch.pressed and touch.index == _look_id:
-            _look_id = -1
+        if touch.pressed:
+            if _jump_button.get_global_rect().has_point(touch.position):
+                _jump = true
+            elif _run_button.get_global_rect().has_point(touch.position):
+                _touch_run = not _touch_run
+                _run_button.set_pressed_no_signal(_touch_run)
+            elif _crouch_button.get_global_rect().has_point(touch.position):
+                _touch_crouch = not _touch_crouch
+                _crouch_button.set_pressed_no_signal(_touch_crouch)
+            elif _stick.get_global_rect().has_point(touch.position) and _stick_id == -1:
+                _stick_id = touch.index
+                _stick_origin = touch.position
+            elif _look_id == -1:
+                _look_id = touch.index
+        else:
+            if touch.index == _stick_id:
+                _stick_id = -1
+                _move = Vector2.ZERO
+                _knob.position = Vector2(64, 64)
+            if touch.index == _look_id:
+                _look_id = -1
+        get_viewport().set_input_as_handled()
     elif event is InputEventScreenDrag:
-        var drag := event as InputEventScreenDrag
-        if drag.index == _look_id:
-            _yaw -= drag.relative.x * 0.005
-            _pitch = clampf(_pitch - drag.relative.y * 0.005, -1.0, -0.12)
+        if event.index == _stick_id:
+            _move = ((event.position - _stick_origin) / 64.0).limit_length()
+            _knob.position = Vector2(64, 64) + _move * 64.0
+        elif event.index == _look_id:
+            _look(event.relative)
+        get_viewport().set_input_as_handled()
+
+func _look(relative: Vector2) -> void:
+    _yaw -= relative.x * 0.005
+    _pitch = clampf(_pitch - relative.y * 0.005, -1.0, -0.12)
 
 func _build_player() -> void:
     _player = CharacterBody3D.new()
@@ -92,6 +141,8 @@ func _build_player() -> void:
     _player.position = Vector3(0, 0.1, 0)
     _model = Node3D.new()
     _player.add_child(_model)
+    if _load_asset():
+        return
     var white := Color(0.82, 0.85, 0.88)
     var dark := Color(0.25, 0.29, 0.34)
     _part(_model, Vector3(0, 1.22, 0), Vector3(0.42, 0.55, 0.26), white)
@@ -158,7 +209,7 @@ func _build_ui() -> void:
     _knob.position = Vector2(64, 64)
     _knob.add_theme_stylebox_override("panel", _round_style(Color(0.9, 0.9, 0.9, 0.8), 36))
     _stick.add_child(_knob)
-    _stick.gui_input.connect(_stick_input)
+    _stick.mouse_filter = Control.MOUSE_FILTER_IGNORE
     var bar := VBoxContainer.new()
     root.add_child(bar)
     bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -166,14 +217,11 @@ func _build_ui() -> void:
     bar.offset_right = -24
     bar.offset_top = -320
     bar.offset_bottom = -24
-    var jump := _button(bar, "Прыжок")
-    jump.pressed.connect(func(): _jump = true)
-    var run := _button(bar, "Бег")
-    run.toggle_mode = true
-    run.toggled.connect(func(on: bool): _run = on)
-    var crouch := _button(bar, "Присесть")
-    crouch.toggle_mode = true
-    crouch.toggled.connect(_set_crouch)
+    _jump_button = _button(bar, "Прыжок")
+    _run_button = _button(bar, "Бег")
+    _run_button.toggle_mode = true
+    _crouch_button = _button(bar, "Присесть")
+    _crouch_button.toggle_mode = true
 
 func _round_style(color: Color, radius: int) -> StyleBoxFlat:
     var style := StyleBoxFlat.new()
@@ -184,30 +232,16 @@ func _round_style(color: Color, radius: int) -> StyleBoxFlat:
 func _button(parent: Control, title: String) -> Button:
     var button := Button.new()
     button.text = title
+    button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    button.focus_mode = Control.FOCUS_NONE
     button.custom_minimum_size = Vector2(160, 88)
     button.add_theme_font_size_override("font_size", 28)
     parent.add_child(button)
     return button
 
-func _stick_input(event: InputEvent) -> void:
-    if event is InputEventScreenTouch:
-        var touch := event as InputEventScreenTouch
-        if touch.pressed and _stick_id == -1:
-            _stick_id = touch.index
-            _stick_origin = touch.position
-        elif not touch.pressed and touch.index == _stick_id:
-            _stick_id = -1
-            _move = Vector2.ZERO
-            _knob.position = Vector2(64, 64)
-        _stick.accept_event()
-    elif event is InputEventScreenDrag:
-        var drag := event as InputEventScreenDrag
-        if drag.index == _stick_id:
-            _move = ((drag.position - _stick_origin) / 64.0).limit_length()
-            _knob.position = Vector2(64, 64) + _move * 64.0
-        _stick.accept_event()
-
 func _set_crouch(on: bool) -> void:
+    if on == _crouch:
+        return
     if not on and _player.test_move(_player.global_transform, Vector3.UP * 0.6):
         return
     _crouch = on
@@ -364,3 +398,79 @@ func _build_course() -> void:
     _block(Vector3(10, 0.25, 23), Vector3(8, 0.5, 8), gray)
     _mark(Vector3(10, 0.52, 23), Vector3(6, 0.03, 6), orange)
     _sign("Прыжки", Vector3(10, 2, 23))
+
+func _load_asset() -> bool:
+    var dir := DirAccess.open("res://kinemiq")
+    if dir == null:
+        return false
+    var files := dir.get_files()
+    var model_path := ""
+    for file in files:
+        var clean := file.trim_suffix(".remap")
+        if clean.to_lower().ends_with(".glb") and "mannequin" in clean.to_lower():
+            model_path = "res://kinemiq/" + clean
+            break
+    if model_path.is_empty():
+        return false
+    var scene := load(model_path) as PackedScene
+    if scene == null:
+        return false
+    _asset_model = scene.instantiate() as Node3D
+    if _asset_model == null:
+        return false
+    _model.add_child(_asset_model)
+    _asset_model.rotation.y = PI
+    _anim = _find_anim(_asset_model)
+    if _anim == null:
+        _anim = AnimationPlayer.new()
+        _asset_model.add_child(_anim)
+    var library := AnimationLibrary.new()
+    _anim.add_animation_library("moves", library)
+    for file in files:
+        var clean := file.trim_suffix(".remap")
+        if not clean.to_lower().ends_with(".glb") or "mannequin" in clean.to_lower():
+            continue
+        var clip_scene := load("res://kinemiq/" + clean) as PackedScene
+        if clip_scene == null:
+            continue
+        var node := clip_scene.instantiate()
+        var player := _find_anim(node)
+        if player != null:
+            for clip in player.get_animation_list():
+                if clip == "RESET":
+                    continue
+                var key := clean.get_basename().to_lower().replace(" ", "_").replace("-", "_")
+                if library.has_animation(key):
+                    continue
+                var animation := player.get_animation(clip).duplicate(true) as Animation
+                animation.loop_mode = Animation.LOOP_LINEAR
+                library.add_animation(key, animation)
+                _clips[key] = "moves/" + key
+                break
+        node.free()
+    return true
+
+func _find_anim(node: Node) -> AnimationPlayer:
+    if node is AnimationPlayer:
+        return node as AnimationPlayer
+    for child in node.get_children():
+        var found := _find_anim(child)
+        if found != null:
+            return found
+    return null
+
+func _animate_asset(moving: bool) -> void:
+    if _anim == null:
+        return
+    var wanted := "idle"
+    if not _player.is_on_floor():
+        wanted = "jump"
+    elif _crouch:
+        wanted = "crouch"
+    elif moving:
+        wanted = "run" if _run else "walk"
+    for key in _clips:
+        if wanted in key:
+            if _anim.current_animation != _clips[key]:
+                _anim.play(_clips[key], 0.15)
+            return

@@ -51,6 +51,14 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
+      - name: Fetch pinned CC0 mannequin
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kinemiq.zip" "https://github.com/Kinemiq/free-game-animations/releases/download/v1.0/KinemIQ_Free_Animations_CC0_GLB.zip"
+          echo "64ca5ab4a92c9da079c5e88ca509391b0a58a24ccf2a1307b16e2f0fc6b23ffc  $RUNNER_TEMP/kinemiq.zip" | sha256sum -c -
+          mkdir -p app/src/main/assets/kinemiq
+          unzip -j -o "$RUNNER_TEMP/kinemiq.zip" '*.glb' -d app/src/main/assets/kinemiq
+          find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
+ 
       # Игра «Пупу»: Godot импортирует ресурсы проекта в app/src/main/assets (создаётся каталог .godot).
       - name: Import Godot game project
         run: |
