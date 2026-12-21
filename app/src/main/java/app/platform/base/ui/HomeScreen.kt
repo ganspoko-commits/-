@@ -1,6 +1,10 @@
 package app.platform.base.ui
 
 import android.content.Intent
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +46,7 @@ import app.platform.base.updater.changelogTitle
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit, onOpenFeedbackList: () -> Unit) {
+fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit, onOpenFeedbackList: () -> Unit, onGameReport: () -> Unit) {
     val manager = container.updateManager
     val state by manager.state.collectAsStateWithLifecycle()
     val session by container.auth.session.collectAsStateWithLifecycle()
@@ -67,7 +71,7 @@ fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit, onOpenFeedb
         Spacer(Modifier.height(8.dp))
         UpdateCard(state, manager)
         LoggingCard(container)
-        GameCard(container)
+        GameCard(container, onGameReport)
         TextButton(onClick = onOpenChangelog) { Text("История изменений") }
         TextButton(onClick = onOpenFeedbackList) { Text("Мои обращения") }
         TextButton(
@@ -200,10 +204,15 @@ private fun LoggingCard(container: AppContainer) {
 
 /** Игра «Пупу» (Godot внутри приложения). Показывается только при включённом флаге pupu в feature_flags. */
 @Composable
-private fun GameCard(container: AppContainer) {
+private fun GameCard(container: AppContainer, onGameReport: () -> Unit) {
     val enabledFlags by container.featureFlags.enabled.collectAsStateWithLifecycle()
-    if ("pupu" !in enabledFlags) return
     val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data?.getBooleanExtra(GameActivity.REPORT_EXTRA, false) == true) {
+            onGameReport()
+        }
+    }
+    if ("pupu" !in enabledFlags) return
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -214,7 +223,8 @@ private fun GameCard(container: AppContainer) {
             Button(
                 onClick = {
                     AppLog.action("Открыта игра Пупу")
-                    context.startActivity(Intent(context, GameActivity::class.java))
+                    File(context.cacheDir, GameActivity.REPORT_FILE).delete()
+                    launcher.launch(Intent(context, GameActivity::class.java))
                 },
             ) { Text("Открыть игру") }
         }

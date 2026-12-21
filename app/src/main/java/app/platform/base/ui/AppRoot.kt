@@ -1,6 +1,9 @@
 package app.platform.base.ui
 
 import android.app.Activity
+import android.graphics.BitmapFactory
+import app.platform.base.game.GameActivity
+import java.io.File
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Box
@@ -84,6 +87,19 @@ fun AppRoot(container: AppContainer) {
                         container = container,
                         onOpenChangelog = { navController.navigate(Routes.CHANGELOG) },
                         onOpenFeedbackList = { navController.navigate(Routes.FEEDBACK_LIST) },
+                        onGameReport = {
+                            scope.launch {
+                                val file = File(context.cacheDir, GameActivity.REPORT_FILE)
+                                val attachment = try {
+                                    BitmapFactory.decodeFile(file.path)?.let { ScreenshotCapture.prepare(it) }
+                                } finally {
+                                    file.delete()
+                                }
+                                container.attachmentHolder.set(attachment)
+                                AppLog.action("Форма обращения открыта из игры Пупу", buildJsonObject { put("screenshot", attachment != null) })
+                                navController.navigate(Routes.FEEDBACK)
+                            }
+                        },
                     )
                 }
                 composable(Routes.CHANGELOG) {
