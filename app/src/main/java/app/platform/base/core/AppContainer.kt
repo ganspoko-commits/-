@@ -8,14 +8,18 @@ import app.platform.base.auth.SessionStore
 import app.platform.base.feedback.AttachmentHolder
 import app.platform.base.feedback.FeedbackRepository
 import app.platform.base.feedback.SupabaseFeedbackApi
+import app.platform.base.flags.FeatureFlags
+import app.platform.base.flags.FlagsRepository
+import app.platform.base.flags.PrefsFlagsStore
+import app.platform.base.flags.SupabaseFlagsApi
 import app.platform.base.logging.DeviceIdentity
 import app.platform.base.logging.DeviceInfo
 import app.platform.base.logging.EventLogger
 import app.platform.base.logging.EventStore
 import app.platform.base.logging.EventUploader
 import app.platform.base.logging.FileEventStore
-import app.platform.base.logging.SupabaseEventSender
 import app.platform.base.logging.LogConfig
+import app.platform.base.logging.SupabaseEventSender
 import app.platform.base.updater.ApkDownloader
 import app.platform.base.updater.ApkInstaller
 import app.platform.base.updater.ApkVerifier
@@ -52,6 +56,17 @@ class AppContainer(context: Context) {
     val http = SupabaseHttp(httpClient)
 
     val auth = AuthRepository(http, SessionStore(appContext))
+
+    /** Удалённое управление функциями: включённые флаги этого канала. Управляет админ через SQL. */
+    val featureFlags = FeatureFlags(
+        channel = BuildConfig.CHANNEL,
+        store = PrefsFlagsStore(appContext.getSharedPreferences("flags", Context.MODE_PRIVATE)),
+    )
+    val flagsRepository = FlagsRepository(
+        api = SupabaseFlagsApi(http),
+        flags = featureFlags,
+        accessToken = { auth.validAccessToken() },
+    )
 
     val eventUploader = EventUploader(
         store = eventStore,

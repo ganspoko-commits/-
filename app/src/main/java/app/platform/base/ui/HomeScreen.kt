@@ -159,6 +159,7 @@ private fun formatSize(bytes: Long): String = "%.1f МБ".format(bytes / 1_048_5
 @Composable
 private fun LoggingCard(container: AppContainer) {
     var verbose by remember { mutableStateOf(container.logConfig.verbose) }
+    val enabledFlags by container.featureFlags.enabled.collectAsStateWithLifecycle()
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -180,8 +181,9 @@ private fun LoggingCard(container: AppContainer) {
                     },
                 )
             }
-            // Диагностика цепочки «событие, очередь, отправка, error_summary». На stable не показывается.
-            if (BuildConfig.CHANNEL == "beta") {
+            // Диагностика цепочки «событие, очередь, отправка, error_summary». Включается флагом diagnostics
+            // в таблице feature_flags (сейчас только для канала beta), без выпуска новой версии.
+            if ("diagnostics" in enabledFlags) {
                 OutlinedButton(
                     onClick = { AppLog.e("Тестовая ошибка", IllegalStateException("diagnostic test error")) },
                 ) { Text("Тестовая ошибка") }
