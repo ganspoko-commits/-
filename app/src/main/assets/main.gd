@@ -1,76 +1,218 @@
 extends Node3D
-## Полигон «Пупу»: платформа, кубы и шары с физикой.
-## Сцена строится кодом: файл остаётся текстом, его удобно править ИИ-агентам.
-## Управление на планшете: один палец вращает камеру, щипок меняет расстояние.
-
 const PLATFORM_SIZE := 100.0
-const START_OBJECTS := 12
-const MAX_OBJECTS := 150
 const FALL_LIMIT := -25.0
-
 var _camera: Camera3D
 var _pivot: Node3D
+var _arm: SpringArm3D
 var _sun: DirectionalLight3D
 var _fps_label: Label
-var _count_label: Label
-var _shadow_button: Button
-var _objects: Array[RigidBody3D] = []
-var _rng := RandomNumberGenerator.new()
-var _yaw := 0.6
-var _pitch := -0.6
-var _distance := 115.0
-var _touch_points := {}
-
+var _player: CharacterBody3D
+var _capsule: CapsuleShape3D
+var _collider: CollisionShape3D
+var _model: Node3D
+var _legs: Array[Node3D] = []
+var _arms: Array[Node3D] = []
+var _yaw := 0.0
+var _pitch := -0.35
+var _phase := 0.0
+var _move := Vector2.ZERO
+var _stick_id := -1
+var _look_id := -1
+var _stick_origin := Vector2.ZERO
+var _stick: Control
+var _knob: Panel
+var _run := false
+var _crouch := false
+var _jump := false
 
 func _ready() -> void:
-    _rng.randomize()
     _build_environment()
     _build_platform()
     _build_course()
+    _build_player()
     _build_camera()
     _build_ui()
-    for _i in START_OBJECTS:
-        _spawn_random()
-    _update_camera()
-    _update_labels()
 
-
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
     _fps_label.text = "FPS: %d" % int(Engine.get_frames_per_second())
+    _pivot.position = _pivot.position.lerp(_player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0), 1.0 - exp(-12.0 * delta))
+    _pivot.rotation = Vector3(_pitch, _yaw, 0)
 
-
-func _physics_process(_delta: float) -> void:
-    # Упавшие с платформы объекты удаляем, чтобы не копить нагрузку.
-    var removed := false
-    for i in range(_objects.size() - 1, -1, -1):
-        var body := _objects[i]
-        if body.global_position.y < FALL_LIMIT:
-            body.queue_free()
-            _objects.remove_at(i)
-            removed = true
-    if removed:
-        _update_labels()
-
+func _physics_process(delta: float) -> void:
+    var direction := Vector3(_move.x, 0, _move.y).rotated(Vector3.UP, _yaw)
+    var speed := 1.5 if _crouch else (6.0 if _run else 3.0)
+    _player.velocity.x = direction.x * speed
+    _player.velocity.z = direction.z * speed
+    if not _player.is_on_floor():
+        _player.velocity.y -= 9.8 * delta
+    elif _jump and not _crouch:
+        _player.velocity.y = 5.2
+    _jump = false
+    _player.move_and_slide()
+    if direction.length() > 0.05:
+        _model.rotation.y = lerp_angle(_model.rotation.y, atan2(-direction.x, -direction.z), minf(delta * 14, 1))
+    var moving := direction.length() > 0.05 and _player.is_on_floor()
+    _phase += delta * (12.0 if _run else 7.0) if moving else 0.0
+    var swing := sin(_phase) * (0.85 if _run else 0.5) if moving else 0.0
+    for i in range(2):
+        var sign_value := 1.0 if i == 0 else -1.0
+        _legs[i].rotation.x = lerpf(_legs[i].rotation.x, swing * sign_value, minf(delta * 15, 1))
+        _arms[i].rotation.x = lerpf(_arms[i].rotation.x, -swing * sign_value, minf(delta * 15, 1))
+    _model.scale.y = lerpf(_model.scale.y, 0.66 if _crouch else 1.0, minf(delta * 12, 1))
+    if _player.position.y < FALL_LIMIT:
+        _player.position = Vector3(0, 0.1, 0)
+        _player.velocity = Vector3.ZERO
+        _pivot.position = _player.position + Vector3.UP * 1.4
 
 func _unhandled_input(event: InputEvent) -> void:
     if event is InputEventScreenTouch:
         var touch := event as InputEventScreenTouch
-        if touch.pressed:
-            _touch_points[touch.index] = touch.position
-        else:
-            _touch_points.erase(touch.index)
+        if touch.pressed and _look_id == -1:
+            _look_id = touch.index
+        elif not touch.pressed and touch.index == _look_id:
+            _look_id = -1
     elif event is InputEventScreenDrag:
         var drag := event as InputEventScreenDrag
-        _touch_points[drag.index] = drag.position
-        if _touch_points.size() == 1:
-            _yaw -= drag.relative.x * 0.006
-            _pitch = clampf(_pitch - drag.relative.y * 0.006, -1.45, -0.12)
-            _update_camera()
-    elif event is InputEventMagnifyGesture:
-        var pinch := event as InputEventMagnifyGesture
-        _distance = clampf(_distance / pinch.factor, 6.0, 150.0)
-        _update_camera()
+        if drag.index == _look_id:
+            _yaw -= drag.relative.x * 0.005
+            _pitch = clampf(_pitch - drag.relative.y * 0.005, -1.0, -0.12)
 
+func _build_player() -> void:
+    _player = CharacterBody3D.new()
+    _player.floor_snap_length = 0.35
+    _player.floor_max_angle = deg_to_rad(48)
+    _capsule = CapsuleShape3D.new()
+    _capsule.radius = 0.28
+    _capsule.height = 1.8
+    _collider = CollisionShape3D.new()
+    _collider.shape = _capsule
+    _collider.position.y = 0.9
+    _player.add_child(_collider)
+    add_child(_player)
+    _player.position = Vector3(0, 0.1, 0)
+    _model = Node3D.new()
+    _player.add_child(_model)
+    var white := Color(0.82, 0.85, 0.88)
+    var dark := Color(0.25, 0.29, 0.34)
+    _part(_model, Vector3(0, 1.22, 0), Vector3(0.42, 0.55, 0.26), white)
+    _part(_model, Vector3(0, 0.94, 0), Vector3(0.34, 0.20, 0.25), dark)
+    _part(_model, Vector3(0, 1.65, 0), Vector3(0.24, 0.28, 0.24), white)
+    _part(_model, Vector3(0, 1.67, -0.13), Vector3(0.18, 0.08, 0.025), dark)
+    for side in [-1, 1]:
+        var leg := Node3D.new()
+        leg.position = Vector3(side * 0.11, 0.88, 0)
+        _model.add_child(leg)
+        _legs.append(leg)
+        _part(leg, Vector3(0, -0.38, 0), Vector3(0.16, 0.74, 0.17), white)
+        _part(leg, Vector3(0, -0.80, -0.06), Vector3(0.18, 0.13, 0.29), dark)
+        var arm := Node3D.new()
+        arm.position = Vector3(side * 0.29, 1.43, 0)
+        _model.add_child(arm)
+        _arms.append(arm)
+        _part(arm, Vector3(0, -0.29, 0), Vector3(0.15, 0.58, 0.16), white)
+
+func _part(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> void:
+    var mesh := BoxMesh.new()
+    mesh.size = size
+    var visual := MeshInstance3D.new()
+    visual.mesh = mesh
+    visual.material_override = _material(color)
+    visual.position = pos
+    parent.add_child(visual)
+
+func _build_camera() -> void:
+    _pivot = Node3D.new()
+    add_child(_pivot)
+    _pivot.position = _player.position + Vector3.UP * 1.4
+    _pivot.rotation = Vector3(_pitch, _yaw, 0)
+    _arm = SpringArm3D.new()
+    _arm.spring_length = 5.0
+    _arm.add_excluded_object(_player.get_rid())
+    _pivot.add_child(_arm)
+    _camera = Camera3D.new()
+    _arm.add_child(_camera)
+    _camera.current = true
+
+func _build_ui() -> void:
+    var layer := CanvasLayer.new()
+    add_child(layer)
+    _fps_label = Label.new()
+    _fps_label.position = Vector2(20, 14)
+    _fps_label.add_theme_font_size_override("font_size", 30)
+    layer.add_child(_fps_label)
+    var root := Control.new()
+    layer.add_child(root)
+    root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _stick = Panel.new()
+    root.add_child(_stick)
+    _stick.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+    _stick.offset_left = 32
+    _stick.offset_right = 232
+    _stick.offset_top = -232
+    _stick.offset_bottom = -32
+    _stick.add_theme_stylebox_override("panel", _round_style(Color(0.12, 0.15, 0.2, 0.55), 100))
+    _knob = Panel.new()
+    _knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _knob.size = Vector2(72, 72)
+    _knob.position = Vector2(64, 64)
+    _knob.add_theme_stylebox_override("panel", _round_style(Color(0.9, 0.9, 0.9, 0.8), 36))
+    _stick.add_child(_knob)
+    _stick.gui_input.connect(_stick_input)
+    var bar := VBoxContainer.new()
+    root.add_child(bar)
+    bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+    bar.offset_left = -200
+    bar.offset_right = -24
+    bar.offset_top = -320
+    bar.offset_bottom = -24
+    var jump := _button(bar, "Прыжок")
+    jump.pressed.connect(func(): _jump = true)
+    var run := _button(bar, "Бег")
+    run.toggle_mode = true
+    run.toggled.connect(func(on: bool): _run = on)
+    var crouch := _button(bar, "Присесть")
+    crouch.toggle_mode = true
+    crouch.toggled.connect(_set_crouch)
+
+func _round_style(color: Color, radius: int) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = color
+    style.set_corner_radius_all(radius)
+    return style
+
+func _button(parent: Control, title: String) -> Button:
+    var button := Button.new()
+    button.text = title
+    button.custom_minimum_size = Vector2(160, 88)
+    button.add_theme_font_size_override("font_size", 28)
+    parent.add_child(button)
+    return button
+
+func _stick_input(event: InputEvent) -> void:
+    if event is InputEventScreenTouch:
+        var touch := event as InputEventScreenTouch
+        if touch.pressed and _stick_id == -1:
+            _stick_id = touch.index
+            _stick_origin = touch.position
+        elif not touch.pressed and touch.index == _stick_id:
+            _stick_id = -1
+            _move = Vector2.ZERO
+            _knob.position = Vector2(64, 64)
+        _stick.accept_event()
+    elif event is InputEventScreenDrag:
+        var drag := event as InputEventScreenDrag
+        if drag.index == _stick_id:
+            _move = ((drag.position - _stick_origin) / 64.0).limit_length()
+            _knob.position = Vector2(64, 64) + _move * 64.0
+        _stick.accept_event()
+
+func _set_crouch(on: bool) -> void:
+    if not on and _player.test_move(_player.global_transform, Vector3.UP * 0.6):
+        return
+    _crouch = on
+    _capsule.height = 1.2 if on else 1.8
+    _collider.position.y = _capsule.height / 2.0
 
 func _build_environment() -> void:
     var env := Environment.new()
@@ -107,143 +249,12 @@ func _build_platform() -> void:
     add_child(body)
 
 
-func _build_camera() -> void:
-    _pivot = Node3D.new()
-    _pivot.position = Vector3(0.0, 1.0, 0.0)
-    add_child(_pivot)
-    _camera = Camera3D.new()
-    _pivot.add_child(_camera)
-    _camera.current = true
-
-
-func _update_camera() -> void:
-    _pivot.rotation = Vector3(_pitch, _yaw, 0.0)
-    _camera.position = Vector3(0.0, 0.0, _distance)
-
-
-func _build_ui() -> void:
-    var layer := CanvasLayer.new()
-    add_child(layer)
-
-    _fps_label = Label.new()
-    _fps_label.position = Vector2(20.0, 14.0)
-    _fps_label.add_theme_font_size_override("font_size", 30)
-    layer.add_child(_fps_label)
-
-    _count_label = Label.new()
-    _count_label.position = Vector2(20.0, 54.0)
-    _count_label.add_theme_font_size_override("font_size", 30)
-    layer.add_child(_count_label)
-
-    var bar := HBoxContainer.new()
-    layer.add_child(bar)
-    bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 24)
-    bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-    bar.add_theme_constant_override("separation", 10)
-
-    _add_button(bar, "Куб", _spawn_above.bind("cube"))
-    _add_button(bar, "Шар", _spawn_above.bind("sphere"))
-    _add_button(bar, "+10", _spawn_many.bind(10))
-    _add_button(bar, "Сброс", _reset)
-    _shadow_button = _add_button(bar, "Тени: вкл", _toggle_shadows)
-    _add_button(bar, "Ближе", _zoom.bind(0.8))
-    _add_button(bar, "Дальше", _zoom.bind(1.25))
-
-
-func _add_button(parent: Control, text: String, callback: Callable) -> Button:
-    var button := Button.new()
-    button.text = text
-    button.custom_minimum_size = Vector2(0.0, 96.0)
-    button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    button.add_theme_font_size_override("font_size", 30)
-    button.pressed.connect(callback)
-    parent.add_child(button)
-    return button
-
-
 func _material(color: Color) -> StandardMaterial3D:
     var m := StandardMaterial3D.new()
     m.albedo_color = color
     m.roughness = 0.7
     return m
 
-
-func _spawn(kind: String, pos: Vector3) -> void:
-    if _objects.size() >= MAX_OBJECTS:
-        var oldest: RigidBody3D = _objects.pop_front()
-        oldest.queue_free()
-    var size := _rng.randf_range(0.6, 1.4)
-    var body := RigidBody3D.new()
-    body.position = pos
-    var mesh_instance := MeshInstance3D.new()
-    var shape := CollisionShape3D.new()
-    if kind == "sphere":
-        var sphere := SphereMesh.new()
-        sphere.radius = size * 0.5
-        sphere.height = size
-        mesh_instance.mesh = sphere
-        var sphere_shape := SphereShape3D.new()
-        sphere_shape.radius = size * 0.5
-        shape.shape = sphere_shape
-    else:
-        var cube := BoxMesh.new()
-        cube.size = Vector3(size, size, size)
-        mesh_instance.mesh = cube
-        var cube_shape := BoxShape3D.new()
-        cube_shape.size = cube.size
-        shape.shape = cube_shape
-    mesh_instance.material_override = _material(Color.from_hsv(_rng.randf(), 0.65, 0.95))
-    body.add_child(mesh_instance)
-    body.add_child(shape)
-    add_child(body)
-    _objects.append(body)
-
-
-func _spawn_random() -> void:
-    var kind := "sphere" if _rng.randf() < 0.5 else "cube"
-    var half := 8.0
-    var pos := Vector3(
-        _rng.randf_range(-half, half),
-        _rng.randf_range(3.0, 9.0),
-        _rng.randf_range(-half, half)
-    )
-    _spawn(kind, pos)
-
-
-func _spawn_above(kind: String) -> void:
-    var half := 8.0
-    var pos := Vector3(_rng.randf_range(-half, half), 9.0, _rng.randf_range(-half, half))
-    _spawn(kind, pos)
-    _update_labels()
-
-
-func _spawn_many(count: int) -> void:
-    for _i in count:
-        _spawn_random()
-    _update_labels()
-
-
-func _reset() -> void:
-    for body in _objects:
-        body.queue_free()
-    _objects.clear()
-    for _i in START_OBJECTS:
-        _spawn_random()
-    _update_labels()
-
-
-func _toggle_shadows() -> void:
-    _sun.shadow_enabled = not _sun.shadow_enabled
-    _shadow_button.text = "Тени: вкл" if _sun.shadow_enabled else "Тени: выкл"
-
-
-func _zoom(factor: float) -> void:
-    _distance = clampf(_distance * factor, 6.0, 150.0)
-    _update_camera()
-
-
-func _update_labels() -> void:
-    _count_label.text = "Объектов: %d" % _objects.size()
 
 # Геометрия испытательного полигона. Одна единица Godot = один метр.
 func _block(pos: Vector3, size: Vector3, color: Color, tilt: float = 0.0) -> void:
