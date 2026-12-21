@@ -2,6 +2,7 @@ extends Node3D
 const PLATFORM_SIZE := 100.0
 const FALL_LIMIT := -25.0
 var _sun: DirectionalLight3D
+var local_signature := ""
 var balance := preload("res://balance_store.gd").new()
 var controls := preload("res://player_input.gd").new()
 const Motor = preload("res://motor.gd")
@@ -14,9 +15,7 @@ func _ready() -> void:
     _build_platform()
     _build_course()
     add_child(motor)
-    balance.poll()
-    if not balance.latest.is_empty():
-        motor.configure(balance.latest, true)
+    _refresh_balance(true)
     var refresh := Timer.new()
     refresh.wait_time = 3.0
     refresh.timeout.connect(_refresh_balance)
@@ -194,11 +193,29 @@ func _build_course() -> void:
     _mark(Vector3(10, 0.52, 23), Vector3(6, 0.03, 6), orange)
     _sign("Прыжки", Vector3(10, 2, 23))
 
-func _refresh_balance() -> void:
+func _refresh_balance(initial := false) -> void:
     balance.poll()
+    var row: Dictionary = balance.latest.duplicate(true)
+    if row.is_empty():
+        row = {"version": 1, "parameters": {}, "characters": {}}
+    var file := FileAccess.open("user://balance-local.json", FileAccess.READ)
+    if file and file.get_length() < 4096:
+        var local: Variant = JSON.parse_string(file.get_as_text())
+        if local is Dictionary and not local.is_empty():
+            var candidate := row.duplicate(true)
+            candidate.characters["player"] = local
+            if not preload("res://biomechanics.gd").parameters(candidate).is_empty():
+                row = candidate
+    var signature := JSON.stringify(row)
+    if signature == local_signature:
+        return
+    local_signature = signature
     for actor: Motor in get_tree().get_nodes_in_group("pupu_motors"):
         if not is_ancestor_of(actor):
             continue
-        var current := actor.pending.version if actor.pending else actor.bio.version
-        if balance.latest.get("version", 0) > current:
-            actor.configure(balance.latest)
+        if initial:
+            actor.configure(row, true)
+        else:
+            var candidate := preload("res://biomechanics.gd").new(actor.actor_id, row)
+            if candidate.stats != null:
+                actor.pending = candidate

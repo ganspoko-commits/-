@@ -224,7 +224,16 @@ private fun GameCard(container: AppContainer, onGameReport: () -> Unit) {
                 onClick = {
                     AppLog.action("Открыта игра Пупу")
                     File(context.cacheDir, GameActivity.REPORT_FILE).delete()
-                    launcher.launch(Intent(context, GameActivity::class.java))
+                    scope.launch {
+                        val admin = try {
+                            val token = container.auth.validAccessToken()
+                            token != null && container.http.call(container.http.request("/rest/v1/profiles?select=role&role=eq.admin", token).get().build()) { response ->
+                                response.isSuccessful && org.json.JSONArray(response.body?.string().orEmpty()).length() > 0
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { false }
+                        launcher.launch(Intent(context, GameActivity::class.java).putExtra("balance_admin", admin))
+                    }
                 },
             ) { Text("Открыть игру") }
         }
