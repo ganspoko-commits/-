@@ -73,7 +73,7 @@ func _physics_process(delta: float) -> void:
     _landing_time = maxf(0.0, _landing_time - delta)
     if direction.length() > 0.05:
         _model.rotation.y = lerp_angle(_model.rotation.y, atan2(-direction.x, -direction.z), minf(delta * 14, 1))
-    var moving := direction.length() > 0.05 and _player.is_on_floor()
+    var moving := Vector2(_player.get_real_velocity().x, _player.get_real_velocity().z).length() > 0.05 and _player.is_on_floor()
     _phase += delta * (12.0 if _run else 7.0) if moving else 0.0
     var swing := sin(_phase) * (0.85 if _run else 0.5) if moving else 0.0
     for i in range(_legs.size()):
@@ -458,7 +458,7 @@ func _load_asset() -> bool:
             var key := String(clip).to_lower().get_file()
             _clips[key] = String(clip)
             var animation := _anim.get_animation(clip)
-            animation.loop_mode = Animation.LOOP_NONE if key.begins_with("jump_") else Animation.LOOP_LINEAR
+            animation.loop_mode = Animation.LOOP_NONE if key in ["jump_take_off", "jump_landing"] else Animation.LOOP_LINEAR
     _animate_asset(false)
     return true
 func _find_skeleton(node: Node) -> Skeleton3D:
