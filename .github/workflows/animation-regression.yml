@@ -8,7 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned CC0 mannequin
@@ -54,12 +54,20 @@ jobs:
           GODOT_BIN="$PWD/Godot_v4.3-stable_linux.x86_64"
           timeout 180 "$GODOT_BIN" --headless --path app/src/main/assets --import
           timeout 90 "$GODOT_BIN" --headless --fixed-fps 60 --path app/src/main/assets -s addons/gut/gut_cmdln.gd -gdir=res://tests -gexit
+      - name: Compare biomechanics at three render rates
+        run: |
+          for fps in 30 60 120; do
+            export PUPU_CSV="$RUNNER_TEMP/biomechanics-$fps.csv"
+            timeout 180 ./Godot_v4.3-stable_linux.x86_64 --headless --path app/src/main/assets --fixed-fps "$fps" -s res://tests/measure_biomechanics.gd
+            test "$(wc -l < "$PUPU_CSV")" -eq 28
+            cmp "$RUNNER_TEMP/biomechanics-30.csv" "$PUPU_CSV"
+          done
       - name: Capture controller sequence
         run: |
           mkdir -p frames
           export PUPU_FRAMES="$PWD/frames"
           timeout 500 xvfb-run -a ./Godot_v4.3-stable_linux.x86_64 --path app/src/main/assets --audio-driver Dummy --fixed-fps 60 --disable-render-loop --resolution 640x360 -s res://verify_animations.gd
-          test -s frames/0708.png
+          test -s frames/0800.png
       - uses: actions/upload-artifact@v4
         with:
           name: pupu-frames

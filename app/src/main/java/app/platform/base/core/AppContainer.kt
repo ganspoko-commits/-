@@ -62,6 +62,7 @@ class AppContainer(context: Context) {
         channel = BuildConfig.CHANNEL,
         store = PrefsFlagsStore(appContext.getSharedPreferences("flags", Context.MODE_PRIVATE)),
     )
+    val balanceFeed = app.platform.base.flags.BalanceFeed(http, appContext.filesDir, BuildConfig.CHANNEL)
     val flagsRepository = FlagsRepository(
         api = SupabaseFlagsApi(http),
         flags = featureFlags,

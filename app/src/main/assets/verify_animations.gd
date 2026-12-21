@@ -106,20 +106,20 @@ func _verify() -> void:
     check(game.motor.is_on_floor() and point("pelvis").y > 0.85, "standing")
     game.controls._move = Vector2.UP
     await sample(100, "walk", true)
-    check(absf(game.motor.get_real_velocity().length() - 1.45) < 0.02, "walk speed")
+    check(absf(game.motor.get_real_velocity().length() - 1.4) < 0.02, "walk speed")
     game.controls._touch_run = true
-    game.controls._move = Vector2.UP * 0.68
+    game.controls._move = Vector2.UP * 0.685
     await sample(90, "run", true)
-    check(absf(game.motor.speed - 3.8667) < 0.02, "analog run speed")
+    check(absf(game.motor.speed - 3.5) < 0.02, "analog run speed")
     game.controls._move = Vector2.UP
     await sample(80, "sprint", true)
     game.controls._move = Vector2.RIGHT
     await sample(50, "sprint", true)
     check(-game.pose.global_basis.z.x > 0.99, "turn right")
     game.controls._move = Vector2.LEFT
-    await sample(65, "sprint", true)
+    await sample(190, "sprint", true)
     check(game.pose.global_basis.z.x > 0.99, "reverse")
-    check(absf(game.motor.get_real_velocity().length() - 6.0) < 0.02, "run speed")
+    check(absf(game.motor.get_real_velocity().length() - 6.5) < 0.02, "run speed")
     game.controls._move = Vector2.UP
     game.controls._touch_run = false
     game.controls._touch_crouch = true
@@ -132,10 +132,10 @@ func _verify() -> void:
     game.controls._touch_crouch = false
     await sample(35, "idle")
     game.controls._jump = true
-    await sample(7, "takeoff")
-    await sample(26, "jump")
-    check(game.motor.position.y > 1.2, "apex")
-    await sample(35, "land")
+    await sample(3, "takeoff")
+    await sample(13, "jump")
+    check(absf(game.motor.position.y - 0.35) < 0.015, "apex")
+    await sample(19, "land")
     await sample(35, "idle")
     check(game.motor.is_on_floor() and absf(game.motor.position.y) < 0.01, "ground contact")
     print("FINAL ", game.motor.position, " frame ", frame)

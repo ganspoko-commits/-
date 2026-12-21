@@ -77,25 +77,25 @@ func test_wall_and_braking():
     game._block(Vector3(0, 1, -2), Vector3(4, 2, 0.3), Color.GRAY)
     game.controls._move = Vector2.UP
     game.controls._touch_run = true
-    await wait_physics_frames(50)
+    await wait_physics_frames(70)
     assert_between(game.motor.position.z, -1.60, -1.50)
     assert_eq(game.pose._anim.assigned_animation, &"idle_relaxed")
     game.controls._move = Vector2.DOWN
-    await wait_physics_frames(25)
+    await wait_physics_frames(110)
     assert_gt(game.motor.get_real_velocity().z, 5.9)
     assert_gt(game.pose.global_basis.z.dot(Vector3.FORWARD), 0.99)
     game.controls._move = Vector2.ZERO
-    await wait_physics_frames(20)
+    await wait_physics_frames(85)
     assert_lt(game.motor.get_real_velocity().length(), 0.05)
 
 func test_touch_jump_while_running():
     game.controls._move = Vector2.UP
     touch(1, game.controls._run_button.get_global_rect().get_center(), true)
-    await wait_physics_frames(24)
+    await wait_physics_frames(110)
     assert_true(game.controls._touch_run)
     touch(2, game.controls._jump_button.get_global_rect().get_center(), true)
-    await wait_physics_frames(30)
-    assert_gt(game.motor.position.y, 1.2)
+    await wait_physics_frames(16)
+    assert_gt(game.motor.position.y, 0.33)
     assert_eq(game.pose._anim.assigned_animation, &"jump_in_the_air")
     await wait_physics_frames(45)
     assert_true(game.motor.is_on_floor())
@@ -112,30 +112,31 @@ func test_deadzone_and_gaits():
     await wait_physics_frames(2)
     assert_eq(game.pose.state, S.START)
     await wait_physics_frames(16)
-    assert_almost_eq(game.motor.speed, 0.725, 0.015)
+    assert_almost_eq(game.motor.speed, 0.700, 0.015)
     assert_eq(game.pose.state, S.WALK)
     game.controls._touch_run = true
-    await wait_physics_frames(18)
+    game.controls._move = Vector2.UP * 0.72
+    await wait_physics_frames(65)
     assert_eq(game.pose.state, S.RUN)
     assert_eq(game.pose._anim.assigned_animation, &"run_jog_forwards")
     game.controls._move = Vector2.UP
-    await wait_physics_frames(18)
+    await wait_physics_frames(65)
     assert_eq(game.pose.state, S.SPRINT)
     game.controls._move = Vector2.ZERO
     await wait_physics_frames(4)
     assert_eq(game.pose.state, S.STOP)
-    await wait_physics_frames(20)
+    await wait_physics_frames(85)
     assert_eq(game.pose.state, S.IDLE)
 
 func test_pivots():
     game.controls._touch_run = true
     game.controls._move = Vector2.UP
-    await wait_physics_frames(25)
+    await wait_physics_frames(110)
     for axis in [Vector2.RIGHT, Vector2.LEFT]:
         game.controls._move = axis
         await wait_physics_frames(2)
         assert_eq(game.pose.state, S.TURN)
-        await wait_physics_frames(35)
+        await wait_physics_frames(190)
         assert_gt((-game.pose.global_basis.z).dot(Vector3(axis.x, 0, axis.y)), 0.99)
         assert_eq(game.pose.state, S.SPRINT)
 
@@ -153,31 +154,31 @@ func test_coyote_and_no_double_jump():
     game.controls._jump = true
     await wait_physics_frames(2)
     assert_eq(game.pose.state, S.JUMP_TAKEOFF)
-    assert_gt(game.motor.velocity.y, 4.5)
+    assert_gt(game.motor.velocity.y, 2.2)
     game.controls._jump = true
     await wait_physics_frames(13)
     assert_eq(game.pose.state, S.AIRBORNE)
-    assert_lt(game.motor.velocity.y, 3.3)
+    assert_lt(game.motor.velocity.y, 0.6)
 
 func test_buffered_landing():
     game.controls._jump = true
-    await wait_physics_frames(59)
+    await wait_physics_frames(28)
     assert_eq(game.pose.state, S.FALLING)
     game.controls._jump = true
     var landed := false
-    for i in 12:
+    for i in 8:
         await wait_physics_frames(1)
         landed = landed or game.pose.state == S.LANDING
     assert_true(landed)
     assert_eq(game.pose.state, S.JUMP_TAKEOFF)
-    assert_gt(game.motor.velocity.y, 3.0)
+    assert_gt(game.motor.velocity.y, 1.2)
 
 func test_stair_descent():
     game.motor.position = Vector3(-20, 3.05, -22)
     await wait_physics_frames(15)
     game.controls._move = Vector2.DOWN
     var airborne := 0
-    for i in 355:
+    for i in 390:
         await wait_physics_frames(1)
         if not game.motor.is_on_floor():
             airborne += 1
@@ -195,7 +196,7 @@ func test_ramps():
         await wait_physics_frames(95)
         assert_true(game.motor.is_on_floor())
         assert_gt(game.motor.position.y, height + 0.45)
-        assert_almost_eq(game.motor.get_real_velocity().length(), 1.45, 0.08)
+        assert_almost_eq(game.motor.get_real_velocity().length(), 1.4, 0.08)
         game.controls._move = Vector2.DOWN
         await wait_physics_frames(95)
         assert_lt(game.motor.position.y, height + 0.30)
@@ -207,7 +208,7 @@ func test_live_stance():
         game.controls._touch_run = mode in ["sprint", "run"]
         game.controls._move = Vector2.UP * (0.68 if mode == "run" else 1.0)
         game.motor.position = Vector3(0, 0.001, 0)
-        await wait_physics_frames(45)
+        await wait_physics_frames(115)
         var anchors := {}
         var worst := 0.0
         var contacts := 0
@@ -246,7 +247,7 @@ func test_focus_and_crouch_toggle():
     await wait_physics_frames(10)
     assert_eq(game.pose.state, S.CROUCH_WALK)
     touch(0, center, false)
-    await wait_physics_frames(12)
+    await wait_physics_frames(20)
     assert_eq(game.pose.state, S.CROUCH)
     game.controls._notification(NOTIFICATION_APPLICATION_PAUSED)
     await wait_physics_frames(8)
@@ -287,3 +288,101 @@ func test_terrain_contact():
         assert_lt(median, 0.02)
         assert_lt(p90, 0.10)
         assert_lt(float(dips) / gaps.size(), 0.04)
+
+func test_reference_model():
+    var b = game.motor.bio
+    assert_eq(b.stats.mass_kg, 80.0)
+    assert_eq(b.accel, 4.0)
+    assert_eq(b.brake, 5.0)
+    assert_eq(b.target(1.0, false, false), 1.4)
+    assert_almost_eq(b.target(b.p.stick_run, true, false), 3.5, 0.00001)
+    assert_eq(b.target(1.0, true, false), 6.5)
+    assert_almost_eq(b.height, 0.35, 0.0001)
+    assert_eq(b.turn, TAU)
+    assert_eq(b.transition, 0.25)
+    assert_eq(b.energy(Vector3(3,0,4)), 1000.0)
+
+func test_remote_balance():
+    var folder := "user://test_balance_" + str(Time.get_ticks_usec())
+    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
+    var store = preload("res://balance_store.gd").new(folder)
+    var row := {"version":2, "parameters":{"acceleration":4.5}, "characters":{"player":{"mass_kg":120},"npc":{"strength":20}}}
+    var file := FileAccess.open(folder.path_join("balance-inbox.json"), FileAccess.WRITE)
+    file.store_string(JSON.stringify(row))
+    file.close()
+    store.poll()
+    assert_eq(store.latest, JSON.parse_string(JSON.stringify(row)))
+    var npc = preload("res://biomechanics.gd").new("npc", store.latest)
+    assert_eq(npc.accel, 9.0)
+    game.controls._move = Vector2.UP
+    await wait_physics_frames(30)
+    assert_true(game.motor.configure(store.latest))
+    await wait_physics_frames(6)
+    assert_eq(game.motor.bio.stats.mass_kg, 80.0)
+    game.controls._move = Vector2.ZERO
+    await wait_physics_frames(35)
+    assert_eq(game.motor.bio.stats.mass_kg, 120.0)
+    assert_eq(game.motor.bio.accel, 3.0)
+    var offline = preload("res://balance_store.gd").new(folder)
+    assert_eq(offline.latest, JSON.parse_string(JSON.stringify(row)))
+    for invalid in [{"walk":"1.0"}, {"gravity":0}, {"unknown":1}, {"accel_min":22,"accel_max":15}]:
+        assert_false(game.motor.configure({"version":3,"parameters":invalid,"characters":{}}))
+    var rollback := {"version":3,"parameters":{},"characters":{}}
+    file = FileAccess.open(folder.path_join("balance-inbox.json"), FileAccess.WRITE)
+    file.store_string(JSON.stringify(rollback))
+    file.close()
+    offline.poll()
+    assert_true(game.motor.configure(offline.latest))
+    await wait_physics_frames(3)
+    assert_eq(game.motor.bio.stats.mass_kg, 80.0)
+    assert_false(game.motor.configure(row))
+    file = FileAccess.open(folder.path_join("balance-b.json"), FileAccess.WRITE)
+    file.store_string("{}")
+    file.close()
+    assert_eq(preload("res://balance_store.gd").new(folder).latest, JSON.parse_string(JSON.stringify(row)))
+    var dir := DirAccess.open(folder)
+    for name in dir.get_files():
+        dir.remove(name)
+    DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))
+
+func test_jump_without_air_boost():
+    game.controls._touch_run = true
+    game.controls._move = Vector2.UP
+    await wait_physics_frames(45)
+    var before: float = game.motor.speed
+    game.controls._jump = true
+    await wait_physics_frames(2)
+    game.controls._move = Vector2.RIGHT
+    await wait_physics_frames(15)
+    assert_almost_eq(game.motor.speed, before, 0.01)
+    assert_gt(game.motor.travel.x, 0.0)
+    assert_almost_eq(game.motor.position.y, 0.35, 0.015)
+    await wait_physics_frames(17)
+    assert_gt(game.motor.impact_energy, 200.0)
+    assert_gt(game.motor.recovery, 0.0)
+
+func test_multi_actor_delivery():
+    var npc := preload("res://motor.gd").new()
+    npc.actor_id = "npc"
+    game.add_child(npc)
+    npc.position = Vector3(3, 0.02, 0)
+    for i in 12:
+        npc.tick(1.0/60, Vector3.ZERO, false, false, false)
+        await get_tree().physics_frame
+    var folder := "user://actors_" + str(Time.get_ticks_usec())
+    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
+    game.balance = preload("res://balance_store.gd").new(folder)
+    var row := {"version":4,"parameters":{"acceleration":4.5},"characters":{"player":{"mass_kg":120},"npc":{"strength":20}}}
+    var file := FileAccess.open(folder.path_join("balance-inbox.json"), FileAccess.WRITE)
+    file.store_string(JSON.stringify(row))
+    file.close()
+    game._refresh_balance()
+    for i in 3:
+        npc.tick(1.0/60, Vector3.ZERO, false, false, false)
+        await get_tree().physics_frame
+    assert_eq(npc.bio.accel, 9.0)
+    assert_eq(game.motor.bio.accel, 3.0)
+    var dir := DirAccess.open(folder)
+    for name in dir.get_files():
+        dir.remove(name)
+    DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))

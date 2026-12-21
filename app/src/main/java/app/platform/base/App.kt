@@ -62,6 +62,15 @@ class App : Application() {
                     if (userId != null) {
                         while (true) {
                             refreshFlagsOnce()
+                            if (container.featureFlags.isEnabled("pupu")) {
+                                try {
+                                    container.auth.validAccessToken()?.let { container.balanceFeed.refresh(it) }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    AppLog.w("Баланс Пупу недоступен, сохранены последние настройки")
+                                }
+                            }
                             delay(FLAGS_REFRESH_MS)
                         }
                     }

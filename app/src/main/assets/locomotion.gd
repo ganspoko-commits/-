@@ -3,6 +3,7 @@ const Motor = preload("res://motor.gd")
 @onready var body: Motor = get_parent()
 enum State { IDLE, START, WALK, RUN, SPRINT, STOP, TURN, CROUCH, CROUCH_WALK,
     JUMP_TAKEOFF, AIRBORNE, FALLING, LANDING }
+var last_blend := 0.0
 var state := State.IDLE
 var age := 0.0
 var gait := "walk"
@@ -146,23 +147,23 @@ func _ground_pose() -> void:
         var world := _rig.global_transform * _rig.get_bone_global_pose(toe).origin
         var height := world.y - global_position.y
         lowest = minf(lowest, height)
-        if cycling and height < (0.044 if anchors.has(toe) else 0.035):
+        if cycling and height < (body.bio.p.release if anchors.has(toe) else body.bio.p.contact):
             if not anchors.has(toe):
                 anchors[toe] = world + global_basis * offset
             sum += (anchors[toe] - world).slide(Vector3.UP)
         else:
             anchors.erase(toe)
     if not anchors.is_empty():
-        offset = (global_basis.inverse() * sum / anchors.size()).limit_length(0.065)
+        offset = (global_basis.inverse() * sum / anchors.size()).limit_length(body.bio.p.anchor_cap)
     else:
         offset = offset.move_toward(Vector3.ZERO, 0.012)
     for toe in _toes:
         var world := _rig.global_transform * _rig.get_bone_global_pose(toe).origin
         var sample := world + global_basis * offset
         if anchors.has(toe):
-            sample += (anchors[toe] - sample).slide(Vector3.UP).limit_length(0.055)
+            sample += (anchors[toe] - sample).slide(Vector3.UP).limit_length(body.bio.p.foot_cap)
         var ground := _surface(sample)
-        if body.speed > 0.05 and not body.slope and not anchors.has(toe):
+        if body.speed > body.bio.p.idle_speed and not body.slope and not anchors.has(toe):
             var ahead := _surface(sample + body.travel.limit_length(1.5) * 0.045)
             if ahead > ground + 0.12:
                 ground = ahead
@@ -179,12 +180,13 @@ func _ground_pose() -> void:
         var world := _rig.global_transform * _rig.get_bone_global_pose(toe).origin
         var residual := Vector3.ZERO
         if anchors.has(toe):
-            residual = (anchors[toe] - world).slide(Vector3.UP).limit_length(0.055)
+            residual = (anchors[toe] - world).slide(Vector3.UP).limit_length(body.bio.p.foot_cap)
         var vertical: float = _heights[toe] - _lowering
         residual.y = clampf(vertical, -0.16, 0.43)
         var last: Vector3 = _corrections.get(toe, Vector3.ZERO)
-        var correction := last.slide(Vector3.UP).move_toward(residual.slide(Vector3.UP), 0.018)
-        correction.y = move_toward(last.y, residual.y, 0.095)
+        var adaptation := body.bio.ik_scale * get_physics_process_delta_time()
+        var correction := last.slide(Vector3.UP).move_toward(residual.slide(Vector3.UP), body.bio.p.ik_rate * adaptation)
+        correction.y = move_toward(last.y, residual.y, body.bio.p.ik_vertical * adaptation)
         _corrections[toe] = correction
         FootSolver.adjust(_rig, toe, correction)
 
@@ -236,22 +238,22 @@ func _supported() -> bool:
 
 func _next(direction: Vector3, turning: bool) -> State:
     if not _supported():
-        if body.jumped or (state == State.JUMP_TAKEOFF and age < 0.16 and body.velocity.y > 0):
+        if body.jumped or (state == State.JUMP_TAKEOFF and age < body.bio.transition * body.bio.p.launch_fraction and body.velocity.y > 0):
             return State.JUMP_TAKEOFF
         return State.FALLING if body.velocity.y < -0.5 else State.AIRBORNE
-    if body.landed and _air_time > 0.18:
+    if body.landed and _air_time > 0.12:
         return State.LANDING
-    if state == State.LANDING and age < (0.48 if direction.is_zero_approx() else 0.07):
+    if state == State.LANDING and body.recovery > 0.0:
         return State.LANDING
     if body._crouch:
-        return State.CROUCH_WALK if body.speed > 0.05 else State.CROUCH
+        return State.CROUCH_WALK if body.speed > body.bio.p.idle_speed else State.CROUCH
     if turning:
         return State.TURN
-    if body.speed < 0.05:
+    if body.speed < body.bio.p.idle_speed:
         return State.IDLE
     if direction.is_zero_approx():
         return State.STOP
-    if _last_speed < 0.05 or (state == State.START and age < 0.10):
+    if _last_speed < body.bio.p.idle_speed or (state == State.START and age < body.bio.transition * body.bio.p.start_fraction):
         return State.START
     if gait == "sprint":
         return State.SPRINT
@@ -261,7 +263,7 @@ func tick(delta: float, direction: Vector3) -> void:
     if _supported() and (body.climbing or absf(body.height_delta) > 0.085):
         position.y = clampf(position.y - body.height_delta, -0.20, 0.20)
     position.y = lerpf(position.y, 0, 1.0 - exp(-22.0 * delta))
-    var moving := body.speed > 0.05 and _supported()
+    var moving: bool = body.speed > body.bio.p.idle_speed and _supported()
     var facing := body.travel
     if _supported() and direction.length() > 0.05 and (moving or _last_speed > 0.05):
         facing = direction
@@ -269,16 +271,21 @@ func tick(delta: float, direction: Vector3) -> void:
     if facing.length() > 0.05:
         var target := atan2(-facing.x, -facing.z)
         error = angle_difference(rotation.y, target)
-        rotation.y = rotate_toward(rotation.y, target, delta * (17.0 if _supported() else 7.0))
+        var angular := body.bio.turn
+        if not _supported():
+            angular *= body.bio.p.air_turn
+        elif body.speed > body.bio.walk:
+            angular = minf(angular, body.bio.grip / body.speed)
+        rotation.y = rotate_toward(rotation.y, target, delta * angular)
     # Hysteresis prevents stick noise around gait boundaries from restarting clips.
-    if body.speed > (4.65 if gait == "sprint" else 5.05):
+    if body.speed > lerpf(body.bio.run, body.bio.sprint, body.bio.p.gait_down if gait == "sprint" else body.bio.p.gait_up):
         gait = "sprint"
-    elif body.speed > (2.05 if gait != "walk" else 2.40):
+    elif body.speed > lerpf(body.bio.walk, body.bio.run, body.bio.p.gait_down if gait != "walk" else body.bio.p.gait_up):
         gait = "run"
     else:
         gait = "walk"
     age += delta
-    var next := _next(direction, absf(error) > (0.23 if state == State.TURN else 0.75))
+    var next := _next(direction, absf(error) > (body.bio.p.turn_exit if state == State.TURN else body.bio.p.turn_enter))
     if next != state:
         state = next
         age = 0.0
@@ -288,10 +295,10 @@ func tick(delta: float, direction: Vector3) -> void:
         _fallback(delta, moving)
         return
     var local := global_basis.inverse() * body.acceleration.limit_length(25)
-    var tilt := Vector3(local.z, 0, -local.x) * 0.0025
+    var tilt: Vector3 = Vector3(local.z, 0, -local.x) * body.bio.p.lean * body.bio.p.inertia
     if state == State.TURN:
         tilt.z += clampf(error, -1.0, 1.0) * 0.035
-    _lean = _lean.lerp(tilt if _supported() else Vector3.ZERO, 1.0 - exp(-13.0 * delta))
+    _lean = _lean.lerp(tilt if _supported() else Vector3.ZERO, 1.0 - exp(-3.25 * delta / body.bio.transition))
     _asset_model.quaternion = Basis.from_euler(_lean).get_rotation_quaternion() * Quaternion(Vector3.UP, PI)
     _animate_asset(moving)
 
@@ -318,13 +325,16 @@ func _animate_asset(moving: bool) -> void:
         return
     var rate := 1.0
     if _strides.has(clip):
-        rate = maxf(body.speed, 0.05) * _anim.get_animation(clip).length / float(_strides[clip])
+        rate = maxf(body.speed, body.bio.p.idle_speed) * body.bio.p.stride_rate * _anim.get_animation(clip).length / float(_strides[clip])
     elif wanted == "land":
-        rate = 2.2
+        rate = _anim.get_animation(clip).length / maxf(body.recovery, body.bio.p.recovery_min)
     if _anim.assigned_animation != clip:
-        var blend := 0.08 if wanted == "takeoff" else 0.16
         var sync := _strides.has(clip) and _strides.has(String(_anim.assigned_animation)) and _anim.is_playing()
         var phase := _anim.current_animation_position / _anim.current_animation_length if sync else 0.0
+        var blend := body.bio.blend_time(body.momentum, phase)
+        if wanted == "takeoff" or wanted == "land":
+            blend *= body.bio.p.blend_jump
+        last_blend = blend
         _entry_rate = rate
         _anim.play(clip, blend, rate)
         if sync:

@@ -2,8 +2,10 @@ extends Node3D
 const PLATFORM_SIZE := 100.0
 const FALL_LIMIT := -25.0
 var _sun: DirectionalLight3D
+var balance := preload("res://balance_store.gd").new()
 var controls := preload("res://player_input.gd").new()
-var motor := preload("res://motor.gd").new()
+const Motor = preload("res://motor.gd")
+var motor := Motor.new()
 var pose := preload("res://locomotion.gd").new()
 var view := preload("res://follow_camera.gd").new()
 
@@ -12,6 +14,14 @@ func _ready() -> void:
     _build_platform()
     _build_course()
     add_child(motor)
+    balance.poll()
+    if not balance.latest.is_empty():
+        motor.configure(balance.latest, true)
+    var refresh := Timer.new()
+    refresh.wait_time = 3.0
+    refresh.timeout.connect(_refresh_balance)
+    add_child(refresh)
+    refresh.start()
     motor.add_child(pose)
     add_child(view)
     view.bind(motor)
@@ -183,3 +193,12 @@ func _build_course() -> void:
     _block(Vector3(10, 0.25, 23), Vector3(8, 0.5, 8), gray)
     _mark(Vector3(10, 0.52, 23), Vector3(6, 0.03, 6), orange)
     _sign("Прыжки", Vector3(10, 2, 23))
+
+func _refresh_balance() -> void:
+    balance.poll()
+    for actor: Motor in get_tree().get_nodes_in_group("pupu_motors"):
+        if not is_ancestor_of(actor):
+            continue
+        var current := actor.pending.version if actor.pending else actor.bio.version
+        if balance.latest.get("version", 0) > current:
+            actor.configure(balance.latest)
