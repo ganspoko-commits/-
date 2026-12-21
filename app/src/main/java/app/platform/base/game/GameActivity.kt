@@ -48,23 +48,31 @@ class GameActivity : GodotActivity() {
                 }
             }
         }
-        if (intent.getBooleanExtra("balance_admin", false)) addBalanceEditor()
         val margin = (16 * resources.displayMetrics.density).toInt()
         addContentView(button, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END,
         ).apply { setMargins(margin, margin, margin, margin) })
+        addBalanceEditor()
     }
 
     private fun addBalanceEditor() {
         val button = Button(this).apply {
             text = "Характеристики"
-            setOnClickListener { showBalanceEditor() }
+            setOnClickListener {
+                if (intent.getBooleanExtra("balance_admin", false)) showBalanceEditor()
+                else android.app.AlertDialog.Builder(this@GameActivity)
+                    .setMessage("Роль администратора не подтверждена. Проверьте подключение и повторно откройте игру.")
+                    .setPositiveButton("OK", null).show()
+            }
         }
         addContentView(button, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.START,
-        ))
+            Gravity.TOP or Gravity.END,
+        ).apply {
+            val density = resources.displayMetrics.density
+            setMargins(0, (72 * density).toInt(), (16 * density).toInt(), 0)
+        })
     }
 
     private fun showBalanceEditor() {
