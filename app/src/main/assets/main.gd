@@ -422,53 +422,16 @@ func _load_asset() -> bool:
     if skeleton == null:
         push_error("KinemIQ: skeleton missing")
         return false
-    _anim = AnimationPlayer.new()
-    _asset_model.add_child(_anim)
-    _anim.root_node = NodePath("..")
-    var library := AnimationLibrary.new()
-    _anim.add_animation_library("moves", library)
-    var target_path := String(_asset_model.get_path_to(skeleton))
-    for file in files:
-        var clean := String(file)
-        if "mannequin" in clean.to_lower():
-            continue
-        var clip_scene := load("res://kinemiq/" + clean) as PackedScene
-        if clip_scene == null:
-            continue
-        var node := clip_scene.instantiate()
-        var player := _find_anim(node)
-        if player != null:
-            for clip in player.get_animation_list():
-                if clip == "RESET":
-                    continue
-                var key := clean.get_basename().to_lower().replace(" ", "_").replace("-", "_")
-                if library.has_animation(key):
-                    continue
-                var animation := player.get_animation(clip).duplicate(true) as Animation
-                var matched := 0
-                for i in range(animation.get_track_count() - 1, -1, -1):
-                    var path := animation.track_get_path(i)
-                    var kind := animation.track_get_type(i)
-                    if path.get_subname_count() != 1 or kind not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
-                        animation.remove_track(i)
-                        continue
-                    var bone := String(path.get_subname(0))
-                    if skeleton.find_bone(bone) < 0:
-                        animation.remove_track(i)
-                        continue
-                    animation.track_set_path(i, NodePath(target_path + ":" + bone))
-                    matched += 1
-                if matched == 0:
-                    continue
-                animation.loop_mode = Animation.LOOP_LINEAR
-                library.add_animation(key, animation)
-                _clips[key] = "moves/" + key
-                print("KinemIQ clip ", key, " tracks=", matched)
-                break
-        node.free()
+    _anim = _find_anim(_asset_model)
+    if _anim == null:
+        push_error("KinemIQ: merged animation player missing")
+        return false
+    for clip in _anim.get_animation_list():
+        if clip != "RESET":
+            _clips[String(clip).to_lower()] = String(clip)
+            _anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
     _animate_asset(false)
     return true
-
 func _find_skeleton(node: Node) -> Skeleton3D:
     if node is Skeleton3D:
         return node as Skeleton3D

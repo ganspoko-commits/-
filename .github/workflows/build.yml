@@ -58,6 +58,7 @@ jobs:
           mkdir -p app/src/main/assets/kinemiq
           unzip -j -o "$RUNNER_TEMP/kinemiq.zip" '*.glb' -d app/src/main/assets/kinemiq
           find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
+          python3 scripts/merge_kinemiq.py app/src/main/assets/kinemiq
           python3 -c 'import json,pathlib; p=pathlib.Path("app/src/main/assets/kinemiq"); (p/"manifest.json").write_text(json.dumps(sorted(x.name for x in p.glob("*.glb"))))'
  
       # Игра «Пупу»: Godot импортирует ресурсы проекта в app/src/main/assets (создаётся каталог .godot).
