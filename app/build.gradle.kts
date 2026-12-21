@@ -99,6 +99,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.godot)
+    // GodotActivity наследует FragmentActivity: библиотека Godot подключает fragment только на этапе выполнения.
+    implementation(libs.androidx.fragment)
 
     testImplementation(libs.junit)
 }
