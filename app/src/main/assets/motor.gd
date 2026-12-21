@@ -100,7 +100,14 @@ func tick(delta: float, direction: Vector3, fast: bool, low: bool, jump: bool) -
     _step_window = maxf(0.0, _step_window - delta)
     if jumped:
         _step_window = 0.0
-        _vertical = bio.launch
+        # Convert a bounded fraction of actual run-up energy at takeoff.
+        var efficiency := clampf(0.15 * bio.stats.agility / bio.p.agility_ref, 0.0, 0.35)
+        var converted := minf(planar.length_squared() * efficiency, maxf(0.0, 2.0 * bio.p.gravity * bio.p.jump_max - bio.launch * bio.launch))
+        _vertical = sqrt(bio.launch * bio.launch + converted)
+        if planar.length_squared() > 0.000001:
+            planar *= sqrt(maxf(0.0, 1.0 - converted / planar.length_squared()))
+            velocity.x = planar.x
+            velocity.z = planar.z
         buffer = 0.0
         grace = 0.0
     var vy_before := _vertical
