@@ -19,6 +19,10 @@ android {
         applicationId = "app.platform.base"
         applicationIdSuffix = if (appChannel == "beta") ".beta" else ""
         minSdk = 26
+        // Библиотека Godot тяжёлая: оставляем только arm64 (планшет и современные телефоны).
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -70,6 +74,11 @@ android {
         }
     }
 
+    androidResources {
+        // Включает в сборку скрытый каталог .godot игрового проекта из assets.
+        ignoreAssetsPattern = "!.svn:!.git:!.gitignore:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+
     lint {
         // lint не блокирует сборку. Включить отдельной задачей после стабилизации.
         checkReleaseBuilds = false
@@ -89,6 +98,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.godot)
 
     testImplementation(libs.junit)
 }

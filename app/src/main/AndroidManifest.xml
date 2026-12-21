@@ -22,6 +22,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Игра «Пупу»: Godot как библиотека. Отдельный процесс :game, потому что Godot
+             поддерживает один экземпляр на процесс; выход из игры завершает только этот процесс. -->
+        <activity
+            android:name="app.platform.base.game.GameActivity"
+            android:exported="false"
+            android:process=":game"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.Platform" />
+
         <receiver
             android:name="app.platform.base.updater.InstallResultReceiver"
             android:exported="false" />

@@ -1,5 +1,6 @@
 package app.platform.base.ui
 
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.platform.base.BuildConfig
 import app.platform.base.core.AppContainer
+import app.platform.base.game.GameActivity
 import app.platform.base.updater.UpdateManager
 import app.platform.base.updater.UpdateState
 import app.platform.base.updater.changelogTitle
@@ -65,6 +67,7 @@ fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit, onOpenFeedb
         Spacer(Modifier.height(8.dp))
         UpdateCard(state, manager)
         LoggingCard(container)
+        GameCard(container)
         TextButton(onClick = onOpenChangelog) { Text("История изменений") }
         TextButton(onClick = onOpenFeedbackList) { Text("Мои обращения") }
         TextButton(
@@ -191,6 +194,29 @@ private fun LoggingCard(container: AppContainer) {
                     onClick = { throw IllegalStateException("diagnostic test crash") },
                 ) { Text("Тестовый краш") }
             }
+        }
+    }
+}
+
+/** Игра «Пупу» (Godot внутри приложения). Показывается только при включённом флаге pupu в feature_flags. */
+@Composable
+private fun GameCard(container: AppContainer) {
+    val enabledFlags by container.featureFlags.enabled.collectAsStateWithLifecycle()
+    if ("pupu" !in enabledFlags) return
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Пупу", style = MaterialTheme.typography.titleMedium)
+            Text("Полигон: платформа, кубы и шары с физикой. Выход из игры: кнопка «Назад».")
+            Button(
+                onClick = {
+                    AppLog.action("Открыта игра Пупу")
+                    context.startActivity(Intent(context, GameActivity::class.java))
+                },
+            ) { Text("Открыть игру") }
         }
     }
 }

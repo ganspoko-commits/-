@@ -1,6 +1,7 @@
 package app.platform.base
 
 import android.app.Application
+import android.os.Build
 import app.platform.base.core.AppContainer
 import app.platform.base.core.AppLog
 import app.platform.base.flags.RefreshResult
@@ -29,6 +30,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Игра живёт в процессе :game. Платформенную инициализацию (контейнер, логи, воркеры) там пропускаем.
+        if (!isMainProcess()) return
         container = AppContainer(this)
         // Перехватчик крахов ставится первым, чтобы поймать сбои дальнейшего запуска.
         CrashHandler.install(container.eventLogger)
@@ -64,6 +67,19 @@ class App : Application() {
                     }
                 }
         }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= 28) {
+            Application.getProcessName()
+        } else {
+            try {
+                java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ')
+            } catch (e: Exception) {
+                packageName
+            }
+        }
+        return name == packageName
     }
 
     private suspend fun refreshFlagsOnce() {

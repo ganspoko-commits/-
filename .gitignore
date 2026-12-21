@@ -16,3 +16,7 @@ captures/
 .env
 .env.*
 secrets/
+
+# Игра: каталог импорта Godot генерируется в CI
+app/src/main/assets/.godot/
+app/src/main/assets/*.import
