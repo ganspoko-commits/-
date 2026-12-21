@@ -1,0 +1,37 @@
+name: Animation regression
+on:
+  push:
+    branches: ['fix/animation-test-gate']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned CC0 mannequin
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kinemiq.zip" "https://github.com/Kinemiq/free-game-animations/releases/download/v1.0/KinemIQ_Free_Animations_CC0_GLB.zip"
+          echo "64ca5ab4a92c9da079c5e88ca509391b0a58a24ccf2a1307b16e2f0fc6b23ffc  $RUNNER_TEMP/kinemiq.zip" | sha256sum -c -
+          mkdir -p app/src/main/assets/kinemiq
+          unzip -j -o "$RUNNER_TEMP/kinemiq.zip" '*.glb' -d app/src/main/assets/kinemiq
+          find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
+          python3 scripts/merge_kinemiq.py app/src/main/assets/kinemiq
+          python3 -c 'import json,pathlib; p=pathlib.Path("app/src/main/assets/kinemiq"); (p/"manifest.json").write_text(json.dumps(sorted(x.name for x in p.glob("*.glb"))))'
+ 
+      # Игра «Пупу»: Godot импортирует ресурсы проекта в app/src/main/assets (создаётся каталог .godot).
+      - name: Import Godot game project
+        run: |
+          GODOT_RELEASE=4.3-stable
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q godot.zip
+          GODOT_BIN="$PWD/Godot_v${GODOT_RELEASE}_linux.x86_64"
+          chmod +x "$GODOT_BIN"
+          "$GODOT_BIN" --version
+          timeout 300 "$GODOT_BIN" --headless --path app/src/main/assets --editor --quit
+          timeout 90 "$GODOT_BIN" --headless --path app/src/main/assets --script res://verify_animations.gd
+          test -d app/src/main/assets/.godot
+          ls -la app/src/main/assets
+
