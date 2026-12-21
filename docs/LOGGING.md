@@ -19,7 +19,7 @@
 
 ## Формат события (таблица `events`)
 
-`session_id` (один запуск процесса), `device_id` (случайный UUID установки, не ANDROID_ID), `device_info` (производитель, модель, SDK, версия Android), `app_version_code`, `channel`, `level` (debug, info, warn, error, fatal), `type` (action, system, error, crash), `message`, `data` (json: для ошибок `exception` и `stack`), `fingerprint`, `occurred_at` (время на устройстве). `user_id` и `created_at` ставит сервер, клиент их не шлёт.
+`session_id` (один запуск процесса), `device_id` (случайный UUID установки, не ANDROID_ID), `device_info` (производитель, модель, SDK, версия Android), `app_version_code`, `channel`, `level` (debug, info, warn, error, fatal), `type` (action, system, error, crash), `message`, `data` (json: для ошибок `exception` и `stack`), `fingerprint`, `occurred_at` (время на устройстве). `user_id` и `created_at` ставит сервер, клиент их не шлёт. Во всех объектах массива в теле POST одинаковый набор ключей (отсутствующие значения идут как null): иначе PostgREST отвечает 400 «All object keys must match», а по политике ответов такая пачка отбрасывается. Эта ошибка была в первой версии этапа 3 и исправлена в этапе 3.1.
 
 `fingerprint`: первые 16 символов sha256 от «класс первопричины исключения + первые 3 кадра стека из `app.platform`», без номеров строк. Одна ошибка из разных версий попадает в одну группу. Для `AppLog.e` без исключения отпечаток считается от текста сообщения, где числа заменены на `#`.
 

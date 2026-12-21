@@ -33,9 +33,16 @@ object UploadPolicy {
     }
 }
 
-/** JSON-тело для POST /rest/v1/events: массив объектов, null и значения по умолчанию не передаются. */
+/**
+ * JSON-тело для POST /rest/v1/events: массив объектов. Во всех объектах одинаковый набор ключей
+ * (неизвестные значения передаются как null): иначе PostgREST отвечает 400 «All object keys must match».
+ * user_id и created_at не передаются, их ставит сервер.
+ */
 object EventBatchJson {
-    private val json = Json
+    private val json = Json {
+        encodeDefaults = true
+        explicitNulls = true
+    }
 
     fun encode(events: List<AppEvent>): String =
         json.encodeToString(ListSerializer(AppEvent.serializer()), events)

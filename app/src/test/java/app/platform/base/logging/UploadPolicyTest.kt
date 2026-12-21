@@ -1,6 +1,9 @@
 package app.platform.base.logging
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -11,6 +14,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UploadPolicyTest {
+
+    @Test
+    fun allEventsInABatchHaveTheSameKeys() {
+        val plain = AppEvent(
+            sessionId = "s",
+            deviceId = "d",
+            appVersionCode = 1,
+            level = "info",
+            type = "system",
+            message = "m",
+            occurredAt = "2027-01-15T08:00:00Z",
+        )
+        val rich = plain.copy(
+            deviceInfo = buildJsonObject { put("model", "x") },
+            channel = "beta",
+            data = buildJsonObject { put("stack", "y") },
+            fingerprint = "abcd",
+        )
+        val array = Json.parseToJsonElement(EventBatchJson.encode(listOf(plain, rich))).jsonArray
+        // PostgREST отвечает 400 «All object keys must match», если ключи объектов в массиве различаются.
+        assertEquals(array[0].jsonObject.keys, array[1].jsonObject.keys)
+        assertEquals(11, array[0].jsonObject.keys.size)
+    }
 
     @Test
     fun successCodesAreAccepted() {
@@ -33,7 +59,7 @@ class UploadPolicyTest {
     }
 
     @Test
-    fun batchJsonIsAnArrayWithoutServerOwnedFieldsOrNulls() {
+    fun batchJsonIsAnArrayWithoutServerOwnedFields() {
         val event = AppEvent(
             sessionId = "sess",
             deviceId = "dev",
@@ -52,7 +78,7 @@ class UploadPolicyTest {
         assertEquals("2027-01-15T08:00:00Z", first["occurred_at"]!!.jsonPrimitive.content)
         assertFalse(first.containsKey("user_id"))
         assertFalse(first.containsKey("created_at"))
-        assertFalse(first.containsKey("fingerprint"))
-        assertFalse(first.containsKey("data"))
+        assertTrue(first["fingerprint"] is JsonNull)
+        assertTrue(first["data"] is JsonNull)
     }
 }
