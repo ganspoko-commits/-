@@ -205,6 +205,7 @@ private fun LoggingCard(container: AppContainer) {
 /** Игра «Пупу» (Godot внутри приложения). Показывается только при включённом флаге pupu в feature_flags. */
 @Composable
 private fun GameCard(container: AppContainer, onGameReport: () -> Unit) {
+    val scope = rememberCoroutineScope()
     val enabledFlags by container.featureFlags.enabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -227,7 +228,8 @@ private fun GameCard(container: AppContainer, onGameReport: () -> Unit) {
                     scope.launch {
                         val admin = try {
                             val token = container.auth.validAccessToken()
-                            token != null && container.http.call(container.http.request("/rest/v1/profiles?select=role&role=eq.admin", token).get().build()) { response ->
+                            val userId = container.auth.session.value?.userId
+                            token != null && userId != null && container.http.call(container.http.request("/rest/v1/profiles?select=role&id=eq.$userId&role=eq.admin", token).get().build()) { response ->
                                 response.isSuccessful && org.json.JSONArray(response.body?.string().orEmpty()).length() > 0
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
