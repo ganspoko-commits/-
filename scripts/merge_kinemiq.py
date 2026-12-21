@@ -1,5 +1,5 @@
 """Merge animation channels into the mannequin GLB by glTF node name."""
-import json, struct, pathlib, sys
+import math, json, struct, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 def read(f):
     b = f.read_bytes()
@@ -32,7 +32,7 @@ joint_names = {j["nodes"][i]["name"] for i in joints}
 if len(joint_names) != len(joints) or any(set(s["joints"]) != joints for s in j["skins"]):
     raise ValueError("Incompatible mannequin skins")
 
-wanted = {"idle_relaxed","walk_forwards","run_sprint","idle_crouching","walk_crouched_forwards","jump_in_the_air","jump_take_off","jump_landing"}
+wanted = {"idle_relaxed","walk_forwards","run_sprint","run_jog_forwards","idle_crouching","walk_crouched_forwards","jump_in_the_air","jump_take_off","jump_landing"}
 strides = {}
 for f in sorted(p.glob("*.glb")):
     if f == model or f.stem.lower() not in wanted: continue
@@ -82,6 +82,23 @@ for f in sorted(p.glob("*.glb")):
                         struct.pack_into("<ff", chunk, offset, x - phase*(x1-x0), y - phase*(y1-y0))
                     acc.pop("min", None)
                     acc.pop("max", None)
+                # Pinned CC0 jog: right toe grazes the ground during swing
+                # (samples 3-4). Ease extra knee flexion in/out in local X.
+                if k == "output" and f.stem == "Run_jog_forwards" and name == "calf_r":
+                    if (acc["type"], acc["componentType"], acc["count"]) != ("VEC4", 5126, 27):
+                        raise ValueError("Unexpected jog track")
+                    for frame, degrees in enumerate((0, 3, 10, 17, 15, 7, 2, 0)):
+                        offset = acc.get("byteOffset", 0) + frame * view.get("byteStride", 16)
+                        x, y, z, w = struct.unpack_from("<4f", chunk, offset)
+                        half = math.radians(degrees) / 2
+                        c, s = math.cos(half), math.sin(half)
+                        struct.pack_into("<4f", chunk, offset, c*x+s*w, c*y+s*z, c*z-s*y, c*w-s*x)
+                    quaternions = [
+                        struct.unpack_from("<4f", chunk, acc.get("byteOffset", 0) + i * view.get("byteStride", 16))
+                        for i in range(acc["count"])
+                    ]
+                    acc["min"] = [min(values) for values in zip(*quaternions)]
+                    acc["max"] = [max(values) for values in zip(*quaternions)]
                 data.extend(chunk)
                 acc["bufferView"] = len(j.setdefault("bufferViews",[]))
                 j["bufferViews"].append(view)

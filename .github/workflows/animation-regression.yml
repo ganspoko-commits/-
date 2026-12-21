@@ -20,7 +20,7 @@ jobs:
           find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
           npm install --prefix "$RUNNER_TEMP/validator" --ignore-scripts --no-audit --no-fund gltf-validator@2.0.0-dev.3.10
           export NODE_PATH="$RUNNER_TEMP/validator/node_modules"
-          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/{KinemIQ_Mannequin,Idle_relaxed,Idle_crouching,Walk_forwards,Walk_crouched_forwards,Run_sprint,Jump_in_the_air,Jump_take_off,Jump_landing}.glb
+          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/{KinemIQ_Mannequin,Idle_relaxed,Idle_crouching,Walk_forwards,Walk_crouched_forwards,Run_sprint,Run_jog_forwards,Jump_in_the_air,Jump_take_off,Jump_landing}.glb
           python3 scripts/merge_kinemiq.py app/src/main/assets/kinemiq
           node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/KinemIQ_Mannequin.glb
           python3 -c 'import json,pathlib; p=pathlib.Path("app/src/main/assets/kinemiq"); (p/"manifest.json").write_text(json.dumps(sorted(x.name for x in p.glob("*.glb"))))'
@@ -35,7 +35,9 @@ jobs:
           chmod +x "$GODOT_BIN"
           "$GODOT_BIN" --version
           timeout 300 "$GODOT_BIN" --headless --path app/src/main/assets --import
-          timeout 90 "$GODOT_BIN" --headless --fixed-fps 60 --path app/src/main/assets --script res://verify_animations.gd
+          for fps in 30 60 120; do
+            timeout 90 "$GODOT_BIN" --headless --fixed-fps "$fps" --path app/src/main/assets --script res://verify_animations.gd
+          done
           test -d app/src/main/assets/.godot
           ls -la app/src/main/assets
 
@@ -56,8 +58,8 @@ jobs:
         run: |
           mkdir -p frames
           export PUPU_FRAMES="$PWD/frames"
-          timeout 300 xvfb-run -a ./Godot_v4.3-stable_linux.x86_64 --path app/src/main/assets --audio-driver Dummy --fixed-fps 60 --disable-render-loop --resolution 640x360 -s res://verify_animations.gd
-          test -s frames/0500.png
+          timeout 500 xvfb-run -a ./Godot_v4.3-stable_linux.x86_64 --path app/src/main/assets --audio-driver Dummy --fixed-fps 60 --disable-render-loop --resolution 640x360 -s res://verify_animations.gd
+          test -s frames/0708.png
       - uses: actions/upload-artifact@v4
         with:
           name: pupu-frames

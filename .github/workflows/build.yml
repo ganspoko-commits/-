@@ -60,7 +60,7 @@ jobs:
           find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
           npm install --prefix "$RUNNER_TEMP/validator" --ignore-scripts --no-audit --no-fund gltf-validator@2.0.0-dev.3.10
           export NODE_PATH="$RUNNER_TEMP/validator/node_modules"
-          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/{KinemIQ_Mannequin,Idle_relaxed,Idle_crouching,Walk_forwards,Walk_crouched_forwards,Run_sprint,Jump_in_the_air,Jump_take_off,Jump_landing}.glb
+          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/{KinemIQ_Mannequin,Idle_relaxed,Idle_crouching,Walk_forwards,Walk_crouched_forwards,Run_sprint,Run_jog_forwards,Jump_in_the_air,Jump_take_off,Jump_landing}.glb
           python3 scripts/merge_kinemiq.py app/src/main/assets/kinemiq
           node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/KinemIQ_Mannequin.glb
           python3 -c 'import json,pathlib; p=pathlib.Path("app/src/main/assets/kinemiq"); (p/"manifest.json").write_text(json.dumps(sorted(x.name for x in p.glob("*.glb"))))'
