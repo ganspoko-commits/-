@@ -45,7 +45,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
     _fps_label.text = "FPS: %d" % int(Engine.get_frames_per_second())
-    _pivot.position = _player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0)
+    _pivot.position = _pivot.position.lerp(_player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0), 1.0 - exp(-12.0 * delta))
     _pivot.rotation = Vector3(_pitch, _yaw, 0)
 
 func _physics_process(delta: float) -> void:
@@ -55,8 +55,9 @@ func _physics_process(delta: float) -> void:
     _set_crouch(_touch_crouch or Input.is_physical_key_pressed(KEY_CTRL))
     var direction := Vector3(movement.x, 0, movement.y).rotated(Vector3.UP, _yaw)
     var speed := 1.5 if _crouch else (6.0 if _run else 3.0)
-    _player.velocity.x = direction.x * speed
-    _player.velocity.z = direction.z * speed
+    var acceleration := 24.0 if _player.is_on_floor() else 8.0
+    _player.velocity.x = move_toward(_player.velocity.x, direction.x * speed, acceleration * delta)
+    _player.velocity.z = move_toward(_player.velocity.z, direction.z * speed, acceleration * delta)
     if _jump:
         _jump_buffer = 0.15
     _jump = false
@@ -190,6 +191,10 @@ func _build_camera() -> void:
     _pivot.rotation = Vector3(_pitch, _yaw, 0)
     _arm = SpringArm3D.new()
     _arm.spring_length = 5.0
+    _arm.margin = 0.2
+    var camera_probe := SphereShape3D.new()
+    camera_probe.radius = 0.2
+    _arm.shape = camera_probe
     _arm.add_excluded_object(_player.get_rid())
     _pivot.add_child(_arm)
     _camera = Camera3D.new()
