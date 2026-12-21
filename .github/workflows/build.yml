@@ -82,6 +82,17 @@ jobs:
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           "$APKSIGNER" verify --verbose "$APK"
 
+      - name: Check APK size
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          SIZE=$(stat -c%s "$APK")
+          echo "APK size: $SIZE bytes"
+          LIMIT=52428800
+          if [ "$SIZE" -ge "$LIMIT" ]; then
+            echo "::error::APK ($SIZE bytes) не помещается в лимит Storage ($LIMIT bytes)"
+            exit 1
+          fi
+
       - name: Publish to Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

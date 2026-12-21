@@ -74,6 +74,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Сжимаем нативные библиотеки в APK: без этого Godot занимает около 70 МБ,
+            // и файл не влезает в лимит Storage (около 50 МБ на бесплатном плане).
+            useLegacyPackaging = true
+        }
+    }
+
     androidResources {
         // Включает в сборку скрытый каталог .godot игрового проекта из assets.
         ignoreAssetsPattern = "!.svn:!.git:!.gitignore:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
