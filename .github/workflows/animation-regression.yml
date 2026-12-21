@@ -18,7 +18,11 @@ jobs:
           mkdir -p app/src/main/assets/kinemiq
           unzip -j -o "$RUNNER_TEMP/kinemiq.zip" '*.glb' -d app/src/main/assets/kinemiq
           find app/src/main/assets/kinemiq -iname '*mannequin*.glb' | grep -q .
+          npm install --prefix "$RUNNER_TEMP/validator" --ignore-scripts --no-audit --no-fund gltf-validator@2.0.0-dev.3.10
+          export NODE_PATH="$RUNNER_TEMP/validator/node_modules"
+          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/{KinemIQ_Mannequin,Idle_relaxed,Idle_crouching,Walk_forwards,Walk_crouched_forwards,Run_sprint,Jump_in_the_air,Jump_take_off,Jump_landing}.glb
           python3 scripts/merge_kinemiq.py app/src/main/assets/kinemiq
+          node scripts/validate_kinemiq.cjs app/src/main/assets/kinemiq/KinemIQ_Mannequin.glb
           python3 -c 'import json,pathlib; p=pathlib.Path("app/src/main/assets/kinemiq"); (p/"manifest.json").write_text(json.dumps(sorted(x.name for x in p.glob("*.glb"))))'
  
       # Игра «Пупу»: Godot импортирует ресурсы проекта в app/src/main/assets (создаётся каталог .godot).
@@ -30,8 +34,32 @@ jobs:
           GODOT_BIN="$PWD/Godot_v${GODOT_RELEASE}_linux.x86_64"
           chmod +x "$GODOT_BIN"
           "$GODOT_BIN" --version
-          timeout 300 "$GODOT_BIN" --headless --path app/src/main/assets --editor --quit
-          timeout 90 "$GODOT_BIN" --headless --path app/src/main/assets --script res://verify_animations.gd
+          timeout 300 "$GODOT_BIN" --headless --path app/src/main/assets --import
+          timeout 90 "$GODOT_BIN" --headless --fixed-fps 60 --path app/src/main/assets --script res://verify_animations.gd
           test -d app/src/main/assets/.godot
           ls -la app/src/main/assets
 
+      - name: Run controller tests with GUT 9.3
+        uses: actions/checkout@v4
+        with:
+          repository: bitwes/Gut
+          ref: 6fc7c17eade9e422497795ae3067666f02fc70c8
+          path: gut-source
+          persist-credentials: false
+      - name: Test physics and multitouch
+        run: |
+          cp -r gut-source/addons tests app/src/main/assets/
+          GODOT_BIN="$PWD/Godot_v4.3-stable_linux.x86_64"
+          timeout 180 "$GODOT_BIN" --headless --path app/src/main/assets --import
+          timeout 90 "$GODOT_BIN" --headless --fixed-fps 60 --path app/src/main/assets -s addons/gut/gut_cmdln.gd -gdir=res://tests -gexit
+      - name: Capture controller sequence
+        run: |
+          mkdir -p frames
+          export PUPU_FRAMES="$PWD/frames"
+          timeout 300 xvfb-run -a ./Godot_v4.3-stable_linux.x86_64 --path app/src/main/assets --audio-driver Dummy --fixed-fps 60 --disable-render-loop --resolution 640x360 -s res://verify_animations.gd
+          test -s frames/0500.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pupu-frames
+          path: frames/*.png
+          if-no-files-found: error

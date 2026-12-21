@@ -12,20 +12,35 @@ data = bytearray(raw)
 names = {n.get("name"): i for i,n in enumerate(j["nodes"]) if n.get("name")}
 j["animations"] = []
 joints = {i for skin in j.get("skins", []) for i in skin["joints"]}
-def mul(a,b):
-    x,y,z,w=a; X,Y,Z,W=b
-    return (w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W,w*W-x*X-y*Y-z*Z)
-def inv(q):
-    x,y,z,w=q
-    return (-x,-y,-z,w)
-def rotation(node):
-    if "matrix" in node:
-        raise RuntimeError("Matrix rest transform requires explicit conversion")
-    return node.get("rotation",[0,0,0,1])
+# The pinned clips encode absolute local TRS. Their default nodes are
+# posed (frame zero), not an alternative bind skeleton. Keep the mannequin
+# inverse bind matrices and original samples, including pelvis translation.
+def hierarchy(doc):
+    nodes = doc["nodes"]
+    parents = {}
+    for parent in nodes:
+        for index in parent.get("children", []):
+            child = nodes[index]
+            name = child["name"]
+            if name in parents:
+                raise ValueError("Ambiguous node: " + name)
+            parents[name] = parent["name"]
+    return parents
+
+parents = hierarchy(j)
+joint_names = {j["nodes"][i]["name"] for i in joints}
+if len(joint_names) != len(joints) or any(set(s["joints"]) != joints for s in j["skins"]):
+    raise ValueError("Incompatible mannequin skins")
+
 wanted = {"idle_relaxed","walk_forwards","run_sprint","idle_crouching","walk_crouched_forwards","jump_in_the_air","jump_take_off","jump_landing"}
+strides = {}
 for f in sorted(p.glob("*.glb")):
     if f == model or f.stem.lower() not in wanted: continue
     a, blob = read(f)
+    source = hierarchy(a)
+    for name in joint_names:
+        if source.get(name) != parents[name]:
+            raise ValueError(f"{f}: parent mismatch for {name}")
     for anim in a.get("animations", []):
         channels = []
         samplers = []
@@ -36,12 +51,6 @@ for f in sorted(p.glob("*.glb")):
             sampler = dict(anim["samplers"][ch["sampler"]])
             if sampler.get("interpolation","LINEAR") not in ("LINEAR","STEP"):
                 raise RuntimeError("Unsupported interpolation: "+f.name)
-            kind = target["path"]
-            source_node = a["nodes"][target["node"]]
-            dest_node = j["nodes"][names[name]]
-            source_rest = rotation(source_node)
-            dest_rest = rotation(j["nodes"][names[name]])
-            correction = mul(dest_rest,inv(source_rest))
             for k in ("input","output"):
                 acc = dict(a["accessors"][sampler[k]])
                 view = dict(a["bufferViews"][acc["bufferView"]])
@@ -50,22 +59,29 @@ for f in sorted(p.glob("*.glb")):
                 view["byteOffset"] = len(data)
                 view["buffer"] = 0
                 chunk = bytearray(blob[start:start+view["byteLength"]])
-                if k == "output" and kind == "rotation":
-                    if acc["componentType"] != 5126 or acc["type"] != "VEC4" or "sparse" in acc:
-                        raise RuntimeError("Unsupported quaternion accessor")
-                    for frame in range(acc["count"]):
-                        offset = acc.get("byteOffset",0)+frame*view.get("byteStride",16)
-                        q = struct.unpack_from("<4f",chunk,offset)
-                        struct.pack_into("<4f",chunk,offset,*mul(correction,q))
-                if k == "output" and kind == "translation":
-                    if acc["componentType"] != 5126 or acc["type"] != "VEC3" or "sparse" in acc:
-                        raise RuntimeError("Unsupported translation accessor")
-                    src = source_node.get("translation", [0,0,0])
-                    dst = dest_node.get("translation", [0,0,0])
-                    for frame in range(acc["count"]):
-                        offset = acc.get("byteOffset",0)+frame*view.get("byteStride",12)
-                        v = struct.unpack_from("<3f",chunk,offset)
-                        struct.pack_into("<3f",chunk,offset,*(v[i]-src[i]+dst[i] for i in range(3)))
+                # root rotates -90 degrees about X: pelvis local Z is up.
+                # Remove only linear travel, retaining sway and vertical motion.
+                if k == "output" and target["path"] == "translation" and f.stem.startswith(("Walk_", "Run_")):
+                    if acc["type"] != "VEC3" or acc["componentType"] != 5126 or "sparse" in acc:
+                        raise ValueError("Expected float pelvis samples")
+                    times = j["accessors"][sampler["input"]]
+                    time_view = j["bufferViews"][times["bufferView"]]
+                    frames = []
+                    for i in range(acc["count"]):
+                        t = struct.unpack_from("<f", data, time_view["byteOffset"] +
+                            times.get("byteOffset", 0) + i * time_view.get("byteStride", 4))[0]
+                        offset = acc.get("byteOffset", 0) + i * view.get("byteStride", 12)
+                        frames.append((t, offset, *struct.unpack_from("<ff", chunk, offset)))
+                    start_t, _, x0, y0 = frames[0]
+                    end_t, _, x1, y1 = frames[-1]
+                    if y1 >= y0 or end_t <= start_t:
+                        raise ValueError("Expected forward travel")
+                    strides[f.stem.lower()] = y0 - y1
+                    for t, offset, x, y in frames:
+                        phase = (t - start_t) / (end_t - start_t)
+                        struct.pack_into("<ff", chunk, offset, x - phase*(x1-x0), y - phase*(y1-y0))
+                    acc.pop("min", None)
+                    acc.pop("max", None)
                 data.extend(chunk)
                 acc["bufferView"] = len(j.setdefault("bufferViews",[]))
                 j["bufferViews"].append(view)
@@ -73,6 +89,10 @@ for f in sorted(p.glob("*.glb")):
                 j["accessors"].append(acc)
             channels.append({"sampler":len(samplers),"target":{"node":names[name],"path":target["path"]}})
             samplers.append(sampler)
+        targets = [(c["target"]["node"], c["target"]["path"]) for c in channels]
+        required = {(i, "rotation") for i in joints} | {(names["pelvis"], "translation")}
+        if set(targets) != required or len(targets) != len(required):
+            raise ValueError(f"{f}: incomplete or duplicate joint tracks")
         if channels:
             j["animations"].append({"name":f.stem.lower(),"channels":channels,"samplers":samplers})
             print(f.stem, len(channels))
@@ -85,5 +105,6 @@ j["buffers"][0]["byteLength"] = len(data)
 encoded = json.dumps(j,separators=(",",":")).encode()
 encoded += b" " * (-len(encoded)%4)
 model.write_bytes(struct.pack("<4sII",b"glTF",2,28+len(encoded)+len(data))+struct.pack("<I4s",len(encoded),b"JSON")+encoded+struct.pack("<I4s",len(data),b"BIN\\x00".replace(b"\\x00",bytes([0])))+data)
+(p / "strides.json").write_text(json.dumps(strides))
 for f in p.glob("*.glb"):
     if f != model: f.unlink()

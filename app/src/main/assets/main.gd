@@ -32,6 +32,8 @@ var _jump_button: Button
 var _run_button: Button
 var _crouch_button: Button
 var _anim: AnimationPlayer
+var _entry_rate := 1.0
+var _strides := {}
 var _clips := {}
 var _asset_model: Node3D
 
@@ -45,19 +47,25 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
     _fps_label.text = "FPS: %d" % int(Engine.get_frames_per_second())
-    _pivot.position = _pivot.position.lerp(_player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0), 1.0 - exp(-12.0 * delta))
+    var target := _player.position + Vector3.UP * (0.9 if _crouch else 1.4)
+    target.y = lerpf(_pivot.position.y, target.y, 1.0 - exp(-16.0 * delta))
+    _pivot.position = target
     _pivot.rotation = Vector3(_pitch, _yaw, 0)
 
 func _physics_process(delta: float) -> void:
     var keyboard := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
     var movement := (_move + keyboard).limit_length()
+    if movement.length() < 0.08:
+        movement = Vector2.ZERO
     _run = _touch_run or Input.is_physical_key_pressed(KEY_SHIFT)
     _set_crouch(_touch_crouch or Input.is_physical_key_pressed(KEY_CTRL))
     var direction := Vector3(movement.x, 0, movement.y).rotated(Vector3.UP, _yaw)
-    var speed := 1.5 if _crouch else (6.0 if _run else 3.0)
+    var speed := 1.0 if _crouch else (6.0 if _run else 1.45)
     var acceleration := 24.0 if _player.is_on_floor() else 8.0
-    _player.velocity.x = move_toward(_player.velocity.x, direction.x * speed, acceleration * delta)
-    _player.velocity.z = move_toward(_player.velocity.z, direction.z * speed, acceleration * delta)
+    var planar := Vector3(_player.velocity.x, 0, _player.velocity.z)
+    planar = planar.move_toward(direction * speed, acceleration * delta)
+    _player.velocity.x = planar.x
+    _player.velocity.z = planar.z
     if _jump:
         _jump_buffer = 0.15
     _jump = false
@@ -68,13 +76,16 @@ func _physics_process(delta: float) -> void:
         _player.velocity.y = 5.2
         _jump_buffer = 0.0
     var grounded_before := _player.is_on_floor()
+    if grounded_before and _player.velocity.y <= 0.0:
+        _try_step(planar * delta)
     _player.move_and_slide()
     if not grounded_before and _player.is_on_floor():
-        _landing_time = 0.12
+        _landing_time = 0.48 if direction.is_zero_approx() else 0.0
     _landing_time = maxf(0.0, _landing_time - delta)
-    if direction.length() > 0.05:
-        _model.rotation.y = lerp_angle(_model.rotation.y, atan2(-direction.x, -direction.z), minf(delta * 14, 1))
-    var moving := Vector2(_player.get_real_velocity().x, _player.get_real_velocity().z).length() > 0.05 and _player.is_on_floor()
+    var travel := _player.get_real_velocity().slide(Vector3.UP)
+    if travel.length() > 0.05:
+        _model.rotation.y = rotate_toward(_model.rotation.y, atan2(-travel.x, -travel.z), delta * 16.0)
+    var moving := travel.length() > 0.05 and _player.is_on_floor()
     _phase += delta * (12.0 if _run else 7.0) if moving else 0.0
     var swing := sin(_phase) * (0.85 if _run else 0.5) if moving else 0.0
     for i in range(_legs.size()):
@@ -87,6 +98,29 @@ func _physics_process(delta: float) -> void:
         _player.position = Vector3(0, 0.1, 0)
         _player.velocity = Vector3.ZERO
         _pivot.position = _player.position + Vector3.UP * 1.4
+
+# Probe a complete up / forward / down path before lifting the capsule.
+# Horizontal displacement still happens only in move_and_slide.
+func _try_step(motion: Vector3) -> void:
+    if motion.is_zero_approx():
+        return
+    var start := _player.global_transform
+    var hit := KinematicCollision3D.new()
+    if not _player.test_move(start, motion, hit) or hit.get_normal().y > 0.65:
+        return
+    var lift := Vector3.UP * 0.33
+    if _player.test_move(start, lift):
+        return
+    var raised := start.translated(lift)
+    var reach := motion + motion.normalized() * _capsule.radius
+    if _player.test_move(raised, reach):
+        return
+    if not _player.test_move(raised.translated(reach), -lift, hit):
+        return
+    var height := lift.y + hit.get_travel().y
+    if height > 0.01 and height <= 0.32 and hit.get_normal().y > 0.9:
+        _player.global_position.y += height
+        _player.velocity.y = 0.0
 
 func _input(event: InputEvent) -> void:
     if _stick == null or _jump_button == null:
@@ -134,6 +168,16 @@ func _input(event: InputEvent) -> void:
         elif event.index == _look_id:
             _look(event.relative)
         get_viewport().set_input_as_handled()
+
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+        _stick_id = -1
+        _look_id = -1
+        _move = Vector2.ZERO
+        _jump = false
+        _jump_buffer = 0.0
+        if is_instance_valid(_knob):
+            _knob.position = Vector2(64, 64)
 
 func _look(relative: Vector2) -> void:
     _yaw -= relative.x * 0.005
@@ -348,7 +392,7 @@ func _sign(text: String, pos: Vector3) -> void:
     var label := Label3D.new()
     label.text = text
     label.font_size = 64
-    label.pixel_size = 0.025
+    label.pixel_size = 0.012
     label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
     label.position = pos
     add_child(label)
@@ -417,7 +461,7 @@ func _build_course() -> void:
 
     # Стартовая и испытательные площадки (пока без игровой механики).
     _mark(Vector3(0, 0.05, 0), Vector3(5, 0.03, 5), orange)
-    _sign("Старт", Vector3(0, 2, 0))
+    _sign("Старт", Vector3(-3, 2, 0))
     _mark(Vector3(30, 0.05, 23), Vector3(8, 0.03, 6), orange)
     _sign("Ускорение >>>", Vector3(30, 2, 23))
     _block(Vector3(10, 0.25, 23), Vector3(8, 0.5, 8), gray)
@@ -458,6 +502,11 @@ func _load_asset() -> bool:
         _asset_model.queue_free()
         _asset_model = null
         return false
+    _strides = JSON.parse_string(FileAccess.get_file_as_string("res://kinemiq/strides.json"))
+    _rig = skeleton
+    _toes = [skeleton.find_bone("ball_l"), skeleton.find_bone("ball_r")]
+    _anim.mixer_applied.connect(_ground_pose)
+    _anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS
     for clip in _anim.get_animation_list():
         if clip != "RESET":
             var key := String(clip).to_lower().get_file()
@@ -466,6 +515,41 @@ func _load_asset() -> bool:
             animation.loop_mode = Animation.LOOP_NONE if key in ["jump_take_off", "jump_landing"] else Animation.LOOP_LINEAR
     _animate_asset(false)
     return true
+
+# Apply a bounded offset to the visual only. The capsule owns world travel.
+# ball_l/r pivots are about 15 mm above the sole in the standing GLB.
+var _support := -1
+var _anchor := Vector3.ZERO
+var _rig: Skeleton3D
+var _toes: Array[int] = []
+
+func _ground_pose() -> void:
+    var previous := _asset_model.position
+    _asset_model.position = Vector3.ZERO
+    if not _player.is_on_floor():
+        _support = -1
+        return
+    var lowest := INF
+    var candidate := -1
+    for toe in _toes:
+        var world := _rig.global_transform * _rig.get_bone_global_pose(toe).origin
+        var height := world.y - _player.global_position.y
+        if height < lowest:
+            lowest = height
+            candidate = toe
+    var offset := previous.slide(Vector3.UP)
+    if lowest < 0.035 and _strides.has(String(_anim.assigned_animation)):
+        var foot := _rig.global_transform * _rig.get_bone_global_pose(candidate).origin
+        if candidate != _support:
+            _support = candidate
+            _anchor = foot + _model.global_basis * offset
+        offset = (_model.global_basis.inverse() * (_anchor - foot)).slide(Vector3.UP).limit_length(0.065)
+    else:
+        _support = -1
+        offset = offset.move_toward(Vector3.ZERO, 0.012)
+    offset.y = clampf(0.015 - lowest, 0.0, 0.05)
+    _asset_model.position = offset
+
 func _find_skeleton(node: Node) -> Skeleton3D:
     if node is Skeleton3D:
         return node as Skeleton3D
@@ -502,15 +586,26 @@ func _animate_asset(moving: bool) -> void:
     var wanted := "idle"
     if not _player.is_on_floor():
         wanted = "takeoff" if _player.velocity.y > 3.5 else "jump"
-    elif _landing_time > 0.0:
+    elif _landing_time > 0.0 and not moving and not _crouch:
         wanted = "land"
     elif _crouch:
         wanted = "crouch"
     elif moving:
-        wanted = "run" if _run else "walk"
+        wanted = "run" if _player.get_real_velocity().slide(Vector3.UP).length() > 2.0 else "walk"
     var clip := _choose_clip(wanted, moving)
-    if not clip.is_empty() and _anim.assigned_animation != clip:
-        _anim.play(clip, 0.12)
+    if clip.is_empty():
+        return
+    var rate := 1.0
+    if _strides.has(clip):
+        var speed := _player.get_real_velocity().slide(Vector3.UP).length()
+        rate = speed * _anim.get_animation(clip).length / float(_strides[clip])
+    elif wanted == "land":
+        rate = 2.2
+    if _anim.assigned_animation != clip:
+        var blend := 0.08 if wanted == "takeoff" else 0.16
+        _entry_rate = rate
+        _anim.play(clip, blend, _entry_rate)
+    _anim.speed_scale = rate / _entry_rate
 
 func verify_animations() -> bool:
     if _anim == null:
