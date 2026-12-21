@@ -101,7 +101,7 @@ func tick(delta: float, direction: Vector3, fast: bool, low: bool, jump: bool) -
     if jumped:
         _step_window = 0.0
         # Convert a bounded fraction of actual run-up energy at takeoff.
-        var efficiency := clampf(0.15 * bio.stats.agility / bio.p.agility_ref, 0.0, 0.35)
+        var efficiency := clampf(bio.p.jump_runup * bio.stats.agility / bio.p.agility_ref, 0.0, 0.35)
         var converted := minf(planar.length_squared() * efficiency, maxf(0.0, 2.0 * bio.p.gravity * bio.p.jump_max - bio.launch * bio.launch))
         _vertical = sqrt(bio.launch * bio.launch + converted)
         if planar.length_squared() > 0.000001:
