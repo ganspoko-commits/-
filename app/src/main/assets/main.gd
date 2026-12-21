@@ -400,15 +400,15 @@ func _build_course() -> void:
     _sign("Прыжки", Vector3(10, 2, 23))
 
 func _load_asset() -> bool:
-    var dir := DirAccess.open("res://kinemiq")
-    if dir == null:
+    # Explicit manifest avoids Android asset directory enumeration differences.
+    var manifest := FileAccess.open("res://kinemiq/manifest.json", FileAccess.READ)
+    if manifest == null:
         return false
-    var files := dir.get_files()
+    var files: Array = JSON.parse_string(manifest.get_as_text())
     var model_path := ""
     for file in files:
-        var clean := file.trim_suffix(".remap")
-        if clean.to_lower().ends_with(".glb") and "mannequin" in clean.to_lower():
-            model_path = "res://kinemiq/" + clean
+        if "mannequin" in String(file).to_lower():
+            model_path = "res://kinemiq/" + String(file)
             break
     if model_path.is_empty():
         return false
@@ -416,19 +416,21 @@ func _load_asset() -> bool:
     if scene == null:
         return false
     _asset_model = scene.instantiate() as Node3D
-    if _asset_model == null:
-        return false
     _model.add_child(_asset_model)
     _asset_model.rotation.y = PI
-    _anim = _find_anim(_asset_model)
-    if _anim == null:
-        _anim = AnimationPlayer.new()
-        _asset_model.add_child(_anim)
+    var skeleton := _find_skeleton(_asset_model)
+    if skeleton == null:
+        push_error("KinemIQ: skeleton missing")
+        return false
+    _anim = AnimationPlayer.new()
+    _asset_model.add_child(_anim)
+    _anim.root_node = NodePath("..")
     var library := AnimationLibrary.new()
     _anim.add_animation_library("moves", library)
+    var target_path := String(_asset_model.get_path_to(skeleton))
     for file in files:
-        var clean := file.trim_suffix(".remap")
-        if not clean.to_lower().ends_with(".glb") or "mannequin" in clean.to_lower():
+        var clean := String(file)
+        if "mannequin" in clean.to_lower():
             continue
         var clip_scene := load("res://kinemiq/" + clean) as PackedScene
         if clip_scene == null:
@@ -443,12 +445,38 @@ func _load_asset() -> bool:
                 if library.has_animation(key):
                     continue
                 var animation := player.get_animation(clip).duplicate(true) as Animation
+                var matched := 0
+                for i in range(animation.get_track_count() - 1, -1, -1):
+                    var path := animation.track_get_path(i)
+                    var kind := animation.track_get_type(i)
+                    if path.get_subname_count() != 1 or kind not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
+                        animation.remove_track(i)
+                        continue
+                    var bone := String(path.get_subname(0))
+                    if skeleton.find_bone(bone) < 0:
+                        animation.remove_track(i)
+                        continue
+                    animation.track_set_path(i, NodePath(target_path + ":" + bone))
+                    matched += 1
+                if matched == 0:
+                    continue
                 animation.loop_mode = Animation.LOOP_LINEAR
                 library.add_animation(key, animation)
                 _clips[key] = "moves/" + key
+                print("KinemIQ clip ", key, " tracks=", matched)
                 break
         node.free()
+    _animate_asset(false)
     return true
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+    if node is Skeleton3D:
+        return node as Skeleton3D
+    for child in node.get_children():
+        var found := _find_skeleton(child)
+        if found != null:
+            return found
+    return null
 
 func _find_anim(node: Node) -> AnimationPlayer:
     if node is AnimationPlayer:
@@ -458,6 +486,27 @@ func _find_anim(node: Node) -> AnimationPlayer:
         if found != null:
             return found
     return null
+
+func _choose_clip(wanted: String, moving: bool) -> String:
+    var best := ""
+    var score := -100
+    for key in _clips:
+        if not wanted in key:
+            continue
+        var rank := 0
+        if wanted == "crouch":
+            if moving and "walk" in key:
+                rank += 10
+            elif not moving and "idle" in key:
+                rank += 10
+        if wanted == "jump" and "air" in key:
+            rank += 10
+        if wanted != "crouch" and "crouch" in key:
+            rank -= 20
+        if rank > score:
+            best = _clips[key]
+            score = rank
+    return best
 
 func _animate_asset(moving: bool) -> void:
     if _anim == null:
@@ -469,8 +518,20 @@ func _animate_asset(moving: bool) -> void:
         wanted = "crouch"
     elif moving:
         wanted = "run" if _run else "walk"
-    for key in _clips:
-        if wanted in key:
-            if _anim.current_animation != _clips[key]:
-                _anim.play(_clips[key], 0.15)
-            return
+    var clip := _choose_clip(wanted, moving)
+    if not clip.is_empty() and _anim.current_animation != clip:
+        _anim.play(clip, 0.15)
+
+func verify_animations() -> bool:
+    if _anim == null:
+        return false
+    for state in ["idle", "walk", "run", "jump", "crouch"]:
+        var clip := _choose_clip(state, true)
+        if clip.is_empty():
+            push_error("Missing animation: " + state)
+            return false
+        _anim.play(clip)
+        _anim.advance(0.1)
+        if not _anim.is_playing():
+            return false
+    return true
