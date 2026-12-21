@@ -32,11 +32,14 @@ for f in sorted(p.glob("*.glb")):
         for ch in anim["channels"]:
             target = ch["target"]
             name = a["nodes"][target["node"]].get("name")
-            if name not in names or names[name] not in joints or target["path"] != "rotation": continue
+            if name not in names or names[name] not in joints or target["path"] not in ("rotation", "translation"): continue
             sampler = dict(anim["samplers"][ch["sampler"]])
             if sampler.get("interpolation","LINEAR") not in ("LINEAR","STEP"):
                 raise RuntimeError("Unsupported interpolation: "+f.name)
-            source_rest = rotation(a["nodes"][target["node"]])
+            kind = target["path"]
+            source_node = a["nodes"][target["node"]]
+            dest_node = j["nodes"][names[name]]
+            source_rest = rotation(source_node)
             dest_rest = rotation(j["nodes"][names[name]])
             correction = mul(dest_rest,inv(source_rest))
             for k in ("input","output"):
@@ -47,13 +50,22 @@ for f in sorted(p.glob("*.glb")):
                 view["byteOffset"] = len(data)
                 view["buffer"] = 0
                 chunk = bytearray(blob[start:start+view["byteLength"]])
-                if k == "output":
+                if k == "output" and kind == "rotation":
                     if acc["componentType"] != 5126 or acc["type"] != "VEC4" or "sparse" in acc:
                         raise RuntimeError("Unsupported quaternion accessor")
                     for frame in range(acc["count"]):
                         offset = acc.get("byteOffset",0)+frame*view.get("byteStride",16)
                         q = struct.unpack_from("<4f",chunk,offset)
                         struct.pack_into("<4f",chunk,offset,*mul(correction,q))
+                if k == "output" and kind == "translation":
+                    if acc["componentType"] != 5126 or acc["type"] != "VEC3" or "sparse" in acc:
+                        raise RuntimeError("Unsupported translation accessor")
+                    src = source_node.get("translation", [0,0,0])
+                    dst = dest_node.get("translation", [0,0,0])
+                    for frame in range(acc["count"]):
+                        offset = acc.get("byteOffset",0)+frame*view.get("byteStride",12)
+                        v = struct.unpack_from("<3f",chunk,offset)
+                        struct.pack_into("<3f",chunk,offset,*(v[i]-src[i]+dst[i] for i in range(3)))
                 data.extend(chunk)
                 acc["bufferView"] = len(j.setdefault("bufferViews",[]))
                 j["bufferViews"].append(view)
