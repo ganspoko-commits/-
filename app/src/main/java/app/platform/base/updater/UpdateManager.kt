@@ -66,6 +66,7 @@ class UpdateManager(
     fun download(release: Release) {
         if (isBusy()) return
         scope.launch {
+            AppLog.action("Скачивание версии ${release.versionName} (${release.versionCode})")
             _state.value = UpdateState.Downloading(release, 0L, release.sizeBytes ?: -1L)
             try {
                 val file = downloader.download(release) { done, total ->
@@ -73,7 +74,10 @@ class UpdateManager(
                 }
                 _state.value = UpdateState.Verifying(release)
                 when (val result = withContext(Dispatchers.IO) { verifier.verify(file, release) }) {
-                    ApkVerifier.Result.Ok -> _state.value = UpdateState.ReadyToInstall(release, file)
+                    ApkVerifier.Result.Ok -> {
+                        AppLog.i("Версия ${release.versionName} скачана и проверена")
+                        _state.value = UpdateState.ReadyToInstall(release, file)
+                    }
                     is ApkVerifier.Result.Rejected -> {
                         AppLog.w("Обновление отклонено проверкой: ${result.reason}")
                         file.delete()
@@ -83,6 +87,7 @@ class UpdateManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ChecksumException) {
+                AppLog.w("Контрольная сумма скачанного файла не совпала: ${release.versionName}")
                 _state.value = UpdateState.Failed("Файл повреждён или подменён: контрольная сумма не совпала", release)
             } catch (e: IOException) {
                 _state.value = UpdateState.Failed("Загрузка прервана: нет связи. Повторите, она продолжится", release)
@@ -101,6 +106,7 @@ class UpdateManager(
             _state.value = UpdateState.NeedsInstallPermission(release, file)
             return
         }
+        AppLog.action("Запуск установки версии ${release.versionName} (${release.versionCode})")
         _state.value = UpdateState.Installing(release)
         scope.launch(Dispatchers.IO) {
             try {
@@ -140,9 +146,11 @@ class UpdateManager(
                 ?.takeIf { VersionPolicy.isNewer(BuildConfig.VERSION_CODE, it.versionCode) }
             withContext(Dispatchers.IO) { downloader.cleanup(newer) }
             if (newer != null) {
+                AppLog.i("Найдена новая версия ${newer.versionName} (${newer.versionCode})")
                 _state.value = UpdateState.Available(newer)
                 if (notify) notifyOnce(newer)
             } else {
+                AppLog.i("Проверка обновлений: новых версий нет")
                 _state.value = UpdateState.UpToDate(System.currentTimeMillis())
             }
             return true

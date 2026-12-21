@@ -1,8 +1,18 @@
 package app.platform.base.core
 
 import android.content.Context
+import android.util.Log
+import app.platform.base.BuildConfig
 import app.platform.base.auth.AuthRepository
 import app.platform.base.auth.SessionStore
+import app.platform.base.logging.DeviceIdentity
+import app.platform.base.logging.DeviceInfo
+import app.platform.base.logging.EventLogger
+import app.platform.base.logging.EventStore
+import app.platform.base.logging.EventUploader
+import app.platform.base.logging.FileEventStore
+import app.platform.base.logging.SupabaseEventSender
+import app.platform.base.logging.LogConfig
 import app.platform.base.updater.ApkDownloader
 import app.platform.base.updater.ApkInstaller
 import app.platform.base.updater.ApkVerifier
@@ -10,6 +20,7 @@ import app.platform.base.updater.ReleasesRepository
 import app.platform.base.updater.UpdateManager
 import app.platform.base.updater.UpdateNotifier
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -19,6 +30,18 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
+    private val loggingPrefs = appContext.getSharedPreferences("logging", Context.MODE_PRIVATE)
+    val logConfig = LogConfig(loggingPrefs)
+    val eventStore: EventStore = FileEventStore(File(appContext.filesDir, "events/queue.log"))
+    val eventLogger = EventLogger(
+        store = eventStore,
+        deviceId = DeviceIdentity(loggingPrefs).id(),
+        deviceInfo = DeviceInfo.collect(),
+        appVersionCode = BuildConfig.VERSION_CODE,
+        channel = BuildConfig.CHANNEL,
+        minLevel = { logConfig.minLevel },
+    )
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -26,6 +49,16 @@ class AppContainer(context: Context) {
     val http = SupabaseHttp(httpClient)
 
     val auth = AuthRepository(http, SessionStore(appContext))
+
+    val eventUploader = EventUploader(
+        store = eventStore,
+        sender = SupabaseEventSender(http),
+        accessToken = { auth.validAccessToken() },
+        onRejected = { code, count ->
+            // Только Logcat: запись в очередь событий здесь создала бы цикл отправки.
+            Log.w("Platform", "Пачка из $count событий отклонена сервером (код $code) и отброшена")
+        },
+    )
 
     val updateNotifier = UpdateNotifier(appContext)
 

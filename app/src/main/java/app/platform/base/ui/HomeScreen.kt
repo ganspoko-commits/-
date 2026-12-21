@@ -17,7 +17,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import app.platform.base.core.AppLog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +64,7 @@ fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit) {
         Text("Аккаунт: ${session?.email.orEmpty()}")
         Spacer(Modifier.height(8.dp))
         UpdateCard(state, manager)
+        LoggingCard(container)
         TextButton(onClick = onOpenChangelog) { Text("История изменений") }
         TextButton(
             onClick = {
@@ -146,3 +154,40 @@ private fun UpdateCard(state: UpdateState, manager: UpdateManager) {
 }
 
 private fun formatSize(bytes: Long): String = "%.1f МБ".format(bytes / 1_048_576.0)
+
+@Composable
+private fun LoggingCard(container: AppContainer) {
+    var verbose by remember { mutableStateOf(container.logConfig.verbose) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Журнал", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Подробные логи")
+                Switch(
+                    checked = verbose,
+                    onCheckedChange = { enabled ->
+                        verbose = enabled
+                        container.logConfig.verbose = enabled
+                        AppLog.action(if (enabled) "Подробные логи включены" else "Подробные логи выключены")
+                    },
+                )
+            }
+            // Диагностика цепочки «событие, очередь, отправка, error_summary». На stable не показывается.
+            if (BuildConfig.CHANNEL == "beta") {
+                OutlinedButton(
+                    onClick = { AppLog.e("Тестовая ошибка", IllegalStateException("diagnostic test error")) },
+                ) { Text("Тестовая ошибка") }
+                OutlinedButton(
+                    onClick = { throw IllegalStateException("diagnostic test crash") },
+                ) { Text("Тестовый краш") }
+            }
+        }
+    }
+}
