@@ -24,6 +24,9 @@ var _knob: Panel
 var _run := false
 var _crouch := false
 var _jump := false
+var _jump_buffer := 0.0
+var _was_grounded := false
+var _landing_time := 0.0
 var _touch_crouch := false
 var _touch_run := false
 var _jump_button: Button
@@ -55,12 +58,20 @@ func _physics_process(delta: float) -> void:
     var speed := 1.5 if _crouch else (6.0 if _run else 3.0)
     _player.velocity.x = direction.x * speed
     _player.velocity.z = direction.z * speed
+    if _jump:
+        _jump_buffer = 0.15
+    _jump = false
+    _jump_buffer = maxf(0.0, _jump_buffer - delta)
     if not _player.is_on_floor():
         _player.velocity.y -= 9.8 * delta
-    elif _jump and not _crouch:
+    elif _jump_buffer > 0.0:
         _player.velocity.y = 5.2
-    _jump = false
+        _jump_buffer = 0.0
+    var grounded_before := _player.is_on_floor()
     _player.move_and_slide()
+    if not grounded_before and _player.is_on_floor():
+        _landing_time = 0.12
+    _landing_time = maxf(0.0, _landing_time - delta)
     if direction.length() > 0.05:
         _model.rotation.y = lerp_angle(_model.rotation.y, atan2(-direction.x, -direction.z), minf(delta * 14, 1))
     var moving := direction.length() > 0.05 and _player.is_on_floor()
@@ -78,6 +89,8 @@ func _physics_process(delta: float) -> void:
         _pivot.position = _player.position + Vector3.UP * 1.4
 
 func _input(event: InputEvent) -> void:
+    if _stick == null or _jump_button == null:
+        return
     if event is InputEventKey:
         if event.pressed and not event.echo:
             if event.physical_keycode == KEY_SPACE:
@@ -428,8 +441,33 @@ func _load_asset() -> bool:
         return false
     for clip in _anim.get_animation_list():
         if clip != "RESET":
-            _clips[String(clip).to_lower()] = String(clip)
-            _anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+            var key := String(clip).to_lower().get_file()
+            _clips[key] = String(clip)
+            var animation := _anim.get_animation(clip)
+            animation.loop_mode = Animation.LOOP_NONE if key.begins_with("jump_") else Animation.LOOP_LINEAR
+            # Physics owns world displacement. Freeze horizontal translation
+            # on skeleton root bones, preserving vertical pose motion.
+            for track in range(animation.get_track_count()):
+                if animation.track_get_type(track) != Animation.TYPE_POSITION_3D:
+                    continue
+                var path := animation.track_get_path(track)
+                if path.get_subname_count() == 0:
+                    animation.track_set_enabled(track, false)
+                    continue
+                var bone := skeleton.find_bone(String(path.get_subname(0)))
+                if bone < 0:
+                    continue
+                var bone_name := skeleton.get_bone_name(bone).to_lower()
+                if skeleton.get_bone_parent(bone) != -1 and not ("hips" in bone_name or "pelvis" in bone_name or "root" in bone_name):
+                    continue
+                if animation.track_get_key_count(track) == 0:
+                    continue
+                var rest := skeleton.get_bone_rest(bone).origin
+                for k in range(animation.track_get_key_count(track)):
+                    var value: Vector3 = animation.track_get_key_value(track, k)
+                    value.x = rest.x
+                    value.z = rest.z
+                    animation.track_set_key_value(track, k, value)
     _animate_asset(false)
     return true
 func _find_skeleton(node: Node) -> Skeleton3D:
@@ -451,50 +489,54 @@ func _find_anim(node: Node) -> AnimationPlayer:
     return null
 
 func _choose_clip(wanted: String, moving: bool) -> String:
-    var best := ""
-    var score := -100
-    for key in _clips:
-        if not wanted in key:
-            continue
-        var rank := 0
-        if wanted == "crouch":
-            if moving and "walk" in key:
-                rank += 10
-            elif not moving and "idle" in key:
-                rank += 10
-        if wanted == "jump" and "air" in key:
-            rank += 10
-        if wanted != "crouch" and "crouch" in key:
-            rank -= 20
-        if rank > score:
-            best = _clips[key]
-            score = rank
-    return best
+    var key := ""
+    match wanted:
+        "idle": key = "idle_relaxed"
+        "walk": key = "walk_forwards"
+        "run": key = "run_sprint"
+        "crouch": key = "walk_crouched_forwards" if moving else "idle_crouching"
+        "jump": key = "jump_in_the_air"
+        "takeoff": key = "jump_take_off"
+        "land": key = "jump_landing"
+    return _clips.get(key, "")
 
 func _animate_asset(moving: bool) -> void:
     if _anim == null:
         return
     var wanted := "idle"
     if not _player.is_on_floor():
-        wanted = "jump"
+        wanted = "takeoff" if _player.velocity.y > 3.5 else "jump"
+    elif _landing_time > 0.0:
+        wanted = "land"
     elif _crouch:
         wanted = "crouch"
     elif moving:
         wanted = "run" if _run else "walk"
     var clip := _choose_clip(wanted, moving)
-    if not clip.is_empty() and _anim.current_animation != clip:
-        _anim.play(clip, 0.15)
+    if not clip.is_empty() and _anim.assigned_animation != clip:
+        _anim.play(clip, 0.12)
 
 func verify_animations() -> bool:
     if _anim == null:
         return false
-    for state in ["idle", "walk", "run", "jump", "crouch"]:
-        var clip := _choose_clip(state, true)
-        if clip.is_empty():
-            push_error("Missing animation: " + state)
-            return false
-        _anim.play(clip)
-        _anim.advance(0.1)
-        if not _anim.is_playing():
-            return false
+    var skeleton := _find_skeleton(_asset_model)
+    for state in ["idle", "walk", "run", "jump", "takeoff", "land", "crouch"]:
+        for moving in ([true, false] if state == "crouch" else [true]):
+            var clip := _choose_clip(state, moving)
+            if clip.is_empty():
+                push_error("Missing exact animation: " + state)
+                return false
+            _anim.play(clip)
+            _anim.advance(0.0)
+            var before: Array[Quaternion] = []
+            for bone in range(skeleton.get_bone_count()):
+                before.append(skeleton.get_bone_pose_rotation(bone))
+            _anim.advance(minf(0.2, _anim.get_animation(clip).length * 0.5))
+            var changed := false
+            for bone in range(skeleton.get_bone_count()):
+                if absf(before[bone].dot(skeleton.get_bone_pose_rotation(bone))) < 0.99999:
+                    changed = true
+            if not changed:
+                push_error("No bone motion: " + clip)
+                return false
     return true
