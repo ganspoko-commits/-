@@ -24,19 +24,21 @@
 6. Без Hilt и без supabase-kt (отличие от первоначального плана): зависимости собираются вручную в `AppContainer`, Supabase вызывается напрямую по REST. Меньше зависимостей и источников сбоя сборки. Вернуться к вопросу, когда компонентов станет много или понадобятся Realtime и Storage-клиент.
 7. Сессия (в том числе refresh token) хранится в приватных настройках, зашифрованных ключом AndroidKeyStore (AES-GCM). Токены, пароли, код приглашения и почта в логи не пишутся.
 8. Очередь событий на устройстве: файл, а не Room (меньше зависимостей, а сборку нельзя проверить локально). Интерфейс `EventStore` позволяет заменить файл на Room без правок остального кода. Отправка через WorkManager, краш уходит при следующем запуске.
+9. Обращения: без фоновой очереди (форма хранит текст и id до успеха, повтор безопасен: ответ 409 считается успехом). Диагностика не копируется в обращение, а связывается по `session_id` и версии (представление `feedback_context`). Статус обработки виден только нам, тестировщику не показывается. Права на колонки `feedback` выданы точечно, подробности в `docs/FEEDBACK.md`.
 
 ## Структура кода (пакет `app.platform.base`)
 
 - `App`, `MainActivity`: точка входа, запрос разрешения на уведомления.
 - `core/`: `AppContainer`, `SupabaseHttp`, `AppLog`, `Hashing`.
 - `logging/`: `EventLogger`, `Redactor`, `Fingerprint`, `EventStore`, `CrashHandler`, `EventUploader`, `SupabaseEventSender`, `EventUploadWorker`, `LogConfig`, `DeviceInfo`.
+- `feedback/`: `Feedback` (модели и правила), `FeedbackRepository`, `SupabaseFeedbackApi`, `ScreenshotCapture`, `FeedbackViewModel`, `FeedbackScreen`, `FeedbackListViewModel`, `FeedbackListScreen`.
 - `auth/`: `AuthRepository`, `SessionStore`, `Session` (+ разбор ответов), `AuthErrors`, `AuthViewModel`, `AuthScreen`.
 - `updater/`: `UpdateManager` (конечный автомат состояний), `ReleasesRepository`, `ApkDownloader`, `ApkVerifier`, `ApkInstaller`, `InstallResultReceiver`, `UpdateCheckWorker`, `UpdateNotifier`, `Release`.
 - `ui/`: `AppRoot` (навигация), `HomeScreen`, `ChangelogScreen`, `AppTheme`.
 
 ## Серверные права (важно)
 
-В проекте «-свалка» таблицам не выданы права по умолчанию: каждой роли нужен явный `GRANT` в дополнение к RLS-политике. Для этапа 2 выдано `GRANT SELECT ON public.releases TO authenticated` (миграция `grant_releases_select_authenticated`). Для `events` выдано `GRANT SELECT, INSERT` роли `authenticated` (этап 3, проверено тестом с откатом). Для этапов 4-5 понадобятся права на `feedback`, `feature_flags` и `profiles` для роли `authenticated`: выдавать по политикам RLS и проверять тестом.
+В проекте «-свалка» таблицам не выданы права по умолчанию: каждой роли нужен явный `GRANT` в дополнение к RLS-политике. Для этапа 2 выдано `GRANT SELECT ON public.releases TO authenticated` (миграция `grant_releases_select_authenticated`). Для `events` выдано `GRANT SELECT, INSERT` роли `authenticated` (этап 3, проверено тестом с откатом). Для `feedback` выданы `SELECT`, `INSERT` только на колонки (`id`, `kind`, `body`, `screenshot_path`, `session_id`, `app_version_code`) и `UPDATE (status)` (применяется только админу по RLS); этап 4, проверено тестом с откатом. Для этапа 5 понадобятся права на `feature_flags` и `profiles` для роли `authenticated`: выдавать по политикам RLS и проверять тестом.
 
 ## План этапов
 
@@ -44,7 +46,7 @@
 1. Каркас приложения и CI. Готово.
 2. Вход и апдейтер: v1 обновляется до v2 с сохранением данных, подменённый APK отклоняется. Код написан, ждёт проверки в CI и на устройстве (см. `docs/TESTING.md`).
 3. Логи и краши: принудительный краш виден в Supabase с версией, сессией и устройством. Код написан, ждёт проверки в CI и на устройстве (см. `docs/TESTING.md`).
-4. Обратная связь со скриншотом и автоматически приложенными логами.
+4. Обратная связь со скриншотом и автоматически приложенными логами. Код написан, ждёт проверки в CI и на устройстве (см. `docs/TESTING.md`).
 5. Роли, feature flags, каналы, документация.
 
 ## Известные ограничения этапа 2
@@ -60,3 +62,7 @@
 ## Известные ограничения этапа 3
 
 См. `docs/LOGGING.md`. Главное: нет ключа идемпотентности (возможны дубли при потере ответа), краш уходит при следующем запуске, перехватываются только исключения JVM (не ANR и не нативные сбои), код не собирался до первой сборки в CI.
+
+## Известные ограничения этапа 4
+
+См. `docs/FEEDBACK.md`. Главное: нет фоновой очереди обращений (при обрыве связи текст остаётся в форме, при закрытии приложения теряется), снимок делается только окна приложения, ViewModel и экраны проверяются вручную (юнит-тесты покрывают правила, разбор, репозиторий), код не собирался до первой сборки в CI.

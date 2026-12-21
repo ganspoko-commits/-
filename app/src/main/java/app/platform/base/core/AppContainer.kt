@@ -5,6 +5,9 @@ import android.util.Log
 import app.platform.base.BuildConfig
 import app.platform.base.auth.AuthRepository
 import app.platform.base.auth.SessionStore
+import app.platform.base.feedback.AttachmentHolder
+import app.platform.base.feedback.FeedbackRepository
+import app.platform.base.feedback.SupabaseFeedbackApi
 import app.platform.base.logging.DeviceIdentity
 import app.platform.base.logging.DeviceInfo
 import app.platform.base.logging.EventLogger
@@ -59,6 +62,17 @@ class AppContainer(context: Context) {
             Log.w("Platform", "Пачка из $count событий отклонена сервером (код $code) и отброшена")
         },
     )
+
+    val feedbackRepository = FeedbackRepository(
+        api = SupabaseFeedbackApi(http),
+        userId = { auth.session.value?.userId },
+        accessToken = { auth.validAccessToken() },
+        // Перед отправкой обращения досылаем журнал, чтобы события сессии уже были на сервере.
+        flushEvents = { eventUploader.flush() },
+    )
+
+    /** Снимок экрана переходит от кнопки «Сообщить» к форме обращения. */
+    val attachmentHolder = AttachmentHolder()
 
     val updateNotifier = UpdateNotifier(appContext)
 

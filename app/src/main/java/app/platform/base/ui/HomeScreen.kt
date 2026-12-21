@@ -40,7 +40,7 @@ import app.platform.base.updater.changelogTitle
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit) {
+fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit, onOpenFeedbackList: () -> Unit) {
     val manager = container.updateManager
     val state by manager.state.collectAsStateWithLifecycle()
     val session by container.auth.session.collectAsStateWithLifecycle()
@@ -66,6 +66,7 @@ fun HomeScreen(container: AppContainer, onOpenChangelog: () -> Unit) {
         UpdateCard(state, manager)
         LoggingCard(container)
         TextButton(onClick = onOpenChangelog) { Text("История изменений") }
+        TextButton(onClick = onOpenFeedbackList) { Text("Мои обращения") }
         TextButton(
             onClick = {
                 scope.launch {

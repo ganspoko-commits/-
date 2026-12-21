@@ -30,18 +30,25 @@
 - `profiles`: роль пользователя (`admin` или `tester`), создаётся автоматически при регистрации.
 - `releases`: опубликованные сборки (канал, версия, путь в бакете `apk`, SHA-256, changelog).
 - `events`: логи приложения (действия, системные события, ошибки, краши) с версией, сессией и устройством.
-- `feedback`: обращения тестировщиков (тип `bug` или `idea`, текст, скриншот, статус).
+- `feedback`: обращения тестировщиков (тип `bug` или `idea`, текст, путь скриншота, `session_id`, версия, внутренний `status`: `new`, `in_progress`, `fixed`, `declined`). Тестировщик статус не видит, меняют его только админ и агенты.
 - `feature_flags`: удалённое управление экспериментальными функциями.
 - `invite_codes`: коды приглашения для регистрации (проверяются триггером на `auth.users`).
 - Представление `error_summary`: ошибки и краши, сгруппированные по отпечатку.
+- Представление `feedback_context`: обращение вместе с событиями его сессии и событиями этого пользователя за 10 минут до него.
 
-Хранилище: бакет `apk` (читают вошедшие пользователи, пишет только CI) и `screenshots` (папка на пользователя).
+Хранилище: бакет `apk` (читают вошедшие пользователи, пишет только CI) и `screenshots` (папка на пользователя, только JPEG и PNG, до 5 МБ; путь скриншота хранится в `feedback.screenshot_path`).
 
 Где смотреть ошибки для анализа:
 
 ```sql
 select * from public.error_summary order by last_seen desc limit 20;
 select * from public.events where fingerprint = '<fingerprint>' order by occurred_at desc limit 50;
+-- обращения тестировщиков
+select id, kind, body, status, screenshot_path, app_version_code, created_at from public.feedback where status = 'new' order by created_at;
+-- что происходило перед обращением (события сессии и 10 минут до него)
+select occurred_at, level, type, message, data from public.feedback_context where feedback_id = '<id>' order by occurred_at;
+-- взять обращение в работу и закрыть
+update public.feedback set status = 'in_progress' where id = '<id>';
 ```
 
 ## Ограничения Android, которые нужно учитывать
@@ -59,16 +66,18 @@ select * from public.events where fingerprint = '<fingerprint>' order by occurre
 - `auth/`: вход и регистрация по коду приглашения (Supabase Auth по REST), `SessionStore` (сессия шифруется ключом AndroidKeyStore), `AuthViewModel`, `AuthScreen`.
 - `updater/`: `UpdateManager` (проверка, загрузка, проверка SHA-256 и подписи, установка), `ReleasesRepository`, `ApkDownloader` (с докачкой), `ApkVerifier`, `ApkInstaller` (PackageInstaller), `UpdateCheckWorker` (WorkManager, раз в 6 часов), `UpdateNotifier`.
 - `logging/`: `EventLogger`, `Redactor`, `Fingerprint`, `EventStore` (файловая очередь), `CrashHandler`, `EventUploader`, `SupabaseEventSender`, `EventUploadWorker` (WorkManager, раз в 15 минут), `LogConfig`, `DeviceInfo`.
-- `ui/`: `AppRoot` (навигация, маршруты в `Routes`), `HomeScreen`, `ChangelogScreen`, `AppTheme`.
+- `feedback/`: `Feedback` (модели и чистые правила), `FeedbackRepository` (отправка и история), `SupabaseFeedbackApi` (Storage и PostgREST), `ScreenshotCapture` (PixelCopy и сжатие), `FeedbackViewModel`, `FeedbackScreen`, `FeedbackListViewModel`, `FeedbackListScreen`.
+- `ui/`: `AppRoot` (навигация, маршруты в `Routes`, кнопка «Сообщить» поверх экранов), `HomeScreen`, `ChangelogScreen`, `AppTheme`.
 
-Подробности и принятые решения: `docs/ARCHITECTURE.md`. Порядок проверки на устройстве: `docs/TESTING.md`. Логирование и краши: `docs/LOGGING.md`.
+Подробности и принятые решения: `docs/ARCHITECTURE.md`. Порядок проверки на устройстве: `docs/TESTING.md`. Логирование и краши: `docs/LOGGING.md`. Обратная связь: `docs/FEEDBACK.md`.
 
 ## Правила для кода
 
 - Логику, не зависящую от Android (разбор ответов, версии, хэши, сопоставление ошибок), держать в чистых объектах и покрывать тестами в `app/src/test`. Запуск: `gradle :app:testReleaseUnitTest`. CI запускает тесты перед сборкой: упавший тест останавливает выпуск.
 - Токены, пароли, коды приглашения и почту в логи не писать.
 - Значимые действия логировать через `AppLog.action`, ошибки через `AppLog.e` (уходят на сервер сразу). Код отправки событий (`logging/EventUploader*`, `SupabaseEventSender`) не пишет в журнал о собственных сбоях: это вызовет цикл.
-- Новые таблицы Supabase требуют не только RLS-политики, но и явного `GRANT` нужной роли (права по умолчанию не выдаются).
+- Новые таблицы Supabase требуют не только RLS-политики, но и явного `GRANT` нужной роли (права по умолчанию не выдаются). Если право выдано только на часть колонок (как INSERT в `feedback`), клиент обязан слать только эти колонки: любая другая колонка даёт 42501 на весь запрос.
+- Вставка в PostgREST: один объект или массив с ОДИНАКОВЫМ набором ключей, иначе ответ 400 «All object keys must match».
 
 ## Релизы и changelog
 
