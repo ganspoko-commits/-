@@ -25,7 +25,6 @@ var _run := false
 var _crouch := false
 var _jump := false
 var _jump_buffer := 0.0
-var _was_grounded := false
 var _landing_time := 0.0
 var _touch_crouch := false
 var _touch_run := false
@@ -46,7 +45,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
     _fps_label.text = "FPS: %d" % int(Engine.get_frames_per_second())
-    _pivot.position = _pivot.position.lerp(_player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0), 1.0 - exp(-12.0 * delta))
+    _pivot.position = _player.position + Vector3(0, 1.4 if not _crouch else 0.9, 0)
     _pivot.rotation = Vector3(_pitch, _yaw, 0)
 
 func _physics_process(delta: float) -> void:
@@ -255,8 +254,16 @@ func _button(parent: Control, title: String) -> Button:
 func _set_crouch(on: bool) -> void:
     if on == _crouch:
         return
-    if not on and _player.test_move(_player.global_transform, Vector3.UP * 0.6):
-        return
+    if not on:
+        var probe := CapsuleShape3D.new()
+        probe.radius = _capsule.radius
+        probe.height = 1.8
+        var query := PhysicsShapeQueryParameters3D.new()
+        query.shape = probe
+        query.transform = Transform3D(Basis.IDENTITY, _player.global_position + Vector3.UP * 0.92)
+        query.exclude = [_player.get_rid()]
+        if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+            return
     _crouch = on
     _capsule.height = 1.2 if on else 1.8
     _collider.position.y = _capsule.height / 2.0
@@ -417,7 +424,10 @@ func _load_asset() -> bool:
     var manifest := FileAccess.open("res://kinemiq/manifest.json", FileAccess.READ)
     if manifest == null:
         return false
-    var files: Array = JSON.parse_string(manifest.get_as_text())
+    var parsed: Variant = JSON.parse_string(manifest.get_as_text())
+    if not parsed is Array:
+        return false
+    var files: Array = parsed
     var model_path := ""
     for file in files:
         if "mannequin" in String(file).to_lower():
@@ -434,10 +444,14 @@ func _load_asset() -> bool:
     var skeleton := _find_skeleton(_asset_model)
     if skeleton == null:
         push_error("KinemIQ: skeleton missing")
+        _asset_model.queue_free()
+        _asset_model = null
         return false
     _anim = _find_anim(_asset_model)
     if _anim == null:
         push_error("KinemIQ: merged animation player missing")
+        _asset_model.queue_free()
+        _asset_model = null
         return false
     for clip in _anim.get_animation_list():
         if clip != "RESET":
@@ -445,29 +459,6 @@ func _load_asset() -> bool:
             _clips[key] = String(clip)
             var animation := _anim.get_animation(clip)
             animation.loop_mode = Animation.LOOP_NONE if key.begins_with("jump_") else Animation.LOOP_LINEAR
-            # Physics owns world displacement. Freeze horizontal translation
-            # on skeleton root bones, preserving vertical pose motion.
-            for track in range(animation.get_track_count()):
-                if animation.track_get_type(track) != Animation.TYPE_POSITION_3D:
-                    continue
-                var path := animation.track_get_path(track)
-                if path.get_subname_count() == 0:
-                    animation.track_set_enabled(track, false)
-                    continue
-                var bone := skeleton.find_bone(String(path.get_subname(0)))
-                if bone < 0:
-                    continue
-                var bone_name := skeleton.get_bone_name(bone).to_lower()
-                if skeleton.get_bone_parent(bone) != -1 and not ("hips" in bone_name or "pelvis" in bone_name or "root" in bone_name):
-                    continue
-                if animation.track_get_key_count(track) == 0:
-                    continue
-                var rest := skeleton.get_bone_rest(bone).origin
-                for k in range(animation.track_get_key_count(track)):
-                    var value: Vector3 = animation.track_get_key_value(track, k)
-                    value.x = rest.x
-                    value.z = rest.z
-                    animation.track_set_key_value(track, k, value)
     _animate_asset(false)
     return true
 func _find_skeleton(node: Node) -> Skeleton3D:

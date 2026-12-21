@@ -10,9 +10,21 @@ model = p / "KinemIQ_Mannequin.glb"
 j, raw = read(model)
 data = bytearray(raw)
 names = {n.get("name"): i for i,n in enumerate(j["nodes"]) if n.get("name")}
-j.setdefault("animations", [])
+j["animations"] = []
+joints = {i for skin in j.get("skins", []) for i in skin["joints"]}
+def mul(a,b):
+    x,y,z,w=a; X,Y,Z,W=b
+    return (w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W,w*W-x*X-y*Y-z*Z)
+def inv(q):
+    x,y,z,w=q
+    return (-x,-y,-z,w)
+def rotation(node):
+    if "matrix" in node:
+        raise RuntimeError("Matrix rest transform requires explicit conversion")
+    return node.get("rotation",[0,0,0,1])
+wanted = {"idle_relaxed","walk_forwards","run_sprint","idle_crouching","walk_crouched_forwards","jump_in_the_air","jump_take_off","jump_landing"}
 for f in sorted(p.glob("*.glb")):
-    if f == model: continue
+    if f == model or f.stem.lower() not in wanted: continue
     a, blob = read(f)
     for anim in a.get("animations", []):
         channels = []
@@ -20,8 +32,13 @@ for f in sorted(p.glob("*.glb")):
         for ch in anim["channels"]:
             target = ch["target"]
             name = a["nodes"][target["node"]].get("name")
-            if name not in names or target["path"] not in ("translation","rotation","scale"): continue
+            if name not in names or names[name] not in joints or target["path"] != "rotation": continue
             sampler = dict(anim["samplers"][ch["sampler"]])
+            if sampler.get("interpolation","LINEAR") not in ("LINEAR","STEP"):
+                raise RuntimeError("Unsupported interpolation: "+f.name)
+            source_rest = rotation(a["nodes"][target["node"]])
+            dest_rest = rotation(j["nodes"][names[name]])
+            correction = mul(dest_rest,inv(source_rest))
             for k in ("input","output"):
                 acc = dict(a["accessors"][sampler[k]])
                 view = dict(a["bufferViews"][acc["bufferView"]])
@@ -29,7 +46,15 @@ for f in sorted(p.glob("*.glb")):
                 while len(data)%4: data.append(0)
                 view["byteOffset"] = len(data)
                 view["buffer"] = 0
-                data.extend(blob[start:start+view["byteLength"]])
+                chunk = bytearray(blob[start:start+view["byteLength"]])
+                if k == "output":
+                    if acc["componentType"] != 5126 or acc["type"] != "VEC4" or "sparse" in acc:
+                        raise RuntimeError("Unsupported quaternion accessor")
+                    for frame in range(acc["count"]):
+                        offset = acc.get("byteOffset",0)+frame*view.get("byteStride",16)
+                        q = struct.unpack_from("<4f",chunk,offset)
+                        struct.pack_into("<4f",chunk,offset,*mul(correction,q))
+                data.extend(chunk)
                 acc["bufferView"] = len(j.setdefault("bufferViews",[]))
                 j["bufferViews"].append(view)
                 sampler[k] = len(j.setdefault("accessors",[]))
@@ -41,6 +66,8 @@ for f in sorted(p.glob("*.glb")):
             print(f.stem, len(channels))
         else:
             raise RuntimeError("No matching channels: "+f.name)
+if {a["name"] for a in j["animations"]} != wanted:
+    raise RuntimeError("Missing required clips")
 while len(data)%4: data.append(0)
 j["buffers"][0]["byteLength"] = len(data)
 encoded = json.dumps(j,separators=(",",":")).encode()
