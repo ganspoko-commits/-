@@ -386,3 +386,14 @@ func test_multi_actor_delivery():
     for name in dir.get_files():
         dir.remove(name)
     DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))
+
+func test_analog_gait_mapping():
+    # Новый режим выключен по умолчанию: поведение прежнее.
+    assert_eq(game.motor.bio.target(1.0, false, false), 1.4)
+    var row := {"version": 5, "parameters": {"jog_default": 1.0}, "characters": {}}
+    var model = preload("res://biomechanics.gd").new("player", row)
+    assert_almost_eq(model.target(1.0, false, false), model.run, 0.00001)
+    assert_almost_eq(model.target(model.p.stick_walk, false, false), model.walk, 0.00001)
+    assert_almost_eq(model.target(0.25, false, false), model.walk * 0.25 / model.p.stick_walk, 0.00001)
+    assert_almost_eq(model.target(1.0, true, false), model.sprint, 0.00001)
+    assert_almost_eq(model.target(1.0, false, true), model.crouch, 0.00001)

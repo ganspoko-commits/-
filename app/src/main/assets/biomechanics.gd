@@ -95,8 +95,16 @@ func bounded(key: String, value: float) -> float:
     return clampf(value, p[key + "_min"], p[key + "_max"])
 
 func target(axis: float, fast: bool, low: bool) -> float:
-    if low or not fast:
-        return axis * (crouch if low else walk)
+    if low:
+        return axis * crouch
+    if not fast:
+        if p.jog_default < 0.5:
+            return axis * walk
+        # Аналоговый ход как в GTA и Dark Souls: лёгкий наклон стика даёт шаг,
+        # полный наклон даёт бег трусцой. Спринт остаётся отдельным режимом.
+        if axis <= p.stick_walk:
+            return walk * axis / p.stick_walk
+        return lerpf(walk, run, (axis - p.stick_walk) / (1.0 - p.stick_walk))
     if axis <= p.stick_run:
         return run * axis / p.stick_run
     return lerpf(run, sprint, (axis - p.stick_run) / (1.0 - p.stick_run))

@@ -35,6 +35,10 @@ func _physics_process(delta: float) -> void:
         pose.reset()
         view.snap()
     pose.tick(delta, direction)
+    # Камера за персонажем (GTA, Assassin's Creed): при ходьбе вперёд и без касания обзора плавно разворачивается за ним.
+    var follow: float = motor.bio.p.cam_follow
+    if follow > 0.0 and axis.y < -0.3 and controls._look_id == -1 and motor.is_on_floor() and Time.get_ticks_msec() - controls.look_time > 700:
+        controls._yaw = lerp_angle(controls._yaw, pose.rotation.y, 1.0 - exp(-follow * delta))
     view.follow(delta, controls._yaw, controls._pitch)
 
 func _notification(what: int) -> void:

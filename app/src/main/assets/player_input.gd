@@ -6,6 +6,7 @@ var _pitch := -0.35
 var _move := Vector2.ZERO
 var _stick_id := -1
 var _look_id := -1
+var look_time := 0
 var _stick_origin := Vector2.ZERO
 var _stick: Control
 var _knob: Panel
@@ -102,6 +103,7 @@ func _notification(what: int) -> void:
             _knob.position = Vector2(64, 64)
 
 func _look(relative: Vector2) -> void:
+    look_time = Time.get_ticks_msec()
     _yaw -= relative.x * 0.005
     _pitch = clampf(_pitch - relative.y * 0.005, -1.0, -0.12)
 

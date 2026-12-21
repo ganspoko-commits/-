@@ -142,7 +142,7 @@ func _ground_pose() -> void:
     var lower := 0.0
     var higher := 0.0
     var offset := previous.slide(Vector3.UP)
-    var cycling := _strides.has(String(_anim.assigned_animation))
+    var cycling := _strides.has(String(_anim.assigned_animation)) and body.bio.p.foot_lock > 0.5
     for toe in _toes:
         var world := _rig.global_transform * _rig.get_bone_global_pose(toe).origin
         var height := world.y - global_position.y
