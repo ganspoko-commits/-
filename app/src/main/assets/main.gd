@@ -3,7 +3,7 @@ extends Node3D
 ## Сцена строится кодом: файл остаётся текстом, его удобно править ИИ-агентам.
 ## Управление на планшете: один палец вращает камеру, щипок меняет расстояние.
 
-const PLATFORM_SIZE := 24.0
+const PLATFORM_SIZE := 100.0
 const START_OBJECTS := 12
 const MAX_OBJECTS := 150
 const FALL_LIMIT := -25.0
@@ -18,7 +18,7 @@ var _objects: Array[RigidBody3D] = []
 var _rng := RandomNumberGenerator.new()
 var _yaw := 0.6
 var _pitch := -0.6
-var _distance := 22.0
+var _distance := 115.0
 var _touch_points := {}
 
 
@@ -26,6 +26,7 @@ func _ready() -> void:
     _rng.randomize()
     _build_environment()
     _build_platform()
+    _build_course()
     _build_camera()
     _build_ui()
     for _i in START_OBJECTS:
@@ -67,7 +68,7 @@ func _unhandled_input(event: InputEvent) -> void:
             _update_camera()
     elif event is InputEventMagnifyGesture:
         var pinch := event as InputEventMagnifyGesture
-        _distance = clampf(_distance / pinch.factor, 6.0, 45.0)
+        _distance = clampf(_distance / pinch.factor, 6.0, 150.0)
         _update_camera()
 
 
@@ -95,7 +96,7 @@ func _build_platform() -> void:
     box.size = Vector3(PLATFORM_SIZE, 1.0, PLATFORM_SIZE)
     var mesh_instance := MeshInstance3D.new()
     mesh_instance.mesh = box
-    mesh_instance.material_override = _material(Color(0.35, 0.62, 0.35))
+    mesh_instance.material_override = _material(Color(0.36, 0.38, 0.43))
     body.add_child(mesh_instance)
     var box_shape := BoxShape3D.new()
     box_shape.size = box.size
@@ -200,7 +201,7 @@ func _spawn(kind: String, pos: Vector3) -> void:
 
 func _spawn_random() -> void:
     var kind := "sphere" if _rng.randf() < 0.5 else "cube"
-    var half := PLATFORM_SIZE * 0.4
+    var half := 8.0
     var pos := Vector3(
         _rng.randf_range(-half, half),
         _rng.randf_range(3.0, 9.0),
@@ -210,7 +211,7 @@ func _spawn_random() -> void:
 
 
 func _spawn_above(kind: String) -> void:
-    var half := PLATFORM_SIZE * 0.35
+    var half := 8.0
     var pos := Vector3(_rng.randf_range(-half, half), 9.0, _rng.randf_range(-half, half))
     _spawn(kind, pos)
     _update_labels()
@@ -237,9 +238,118 @@ func _toggle_shadows() -> void:
 
 
 func _zoom(factor: float) -> void:
-    _distance = clampf(_distance * factor, 6.0, 45.0)
+    _distance = clampf(_distance * factor, 6.0, 150.0)
     _update_camera()
 
 
 func _update_labels() -> void:
     _count_label.text = "Объектов: %d" % _objects.size()
+
+# Геометрия испытательного полигона. Одна единица Godot = один метр.
+func _block(pos: Vector3, size: Vector3, color: Color, tilt: float = 0.0) -> void:
+    var body := StaticBody3D.new()
+    body.position = pos
+    body.rotation_degrees.x = tilt
+    var mesh := BoxMesh.new()
+    mesh.size = size
+    var visual := MeshInstance3D.new()
+    visual.mesh = mesh
+    visual.material_override = _material(color)
+    body.add_child(visual)
+    var shape := BoxShape3D.new()
+    shape.size = size
+    var collision := CollisionShape3D.new()
+    collision.shape = shape
+    body.add_child(collision)
+    add_child(body)
+
+
+func _mark(pos: Vector3, size: Vector3, color: Color) -> void:
+    var mesh := BoxMesh.new()
+    mesh.size = size
+    var visual := MeshInstance3D.new()
+    visual.mesh = mesh
+    visual.position = pos
+    visual.material_override = _material(color)
+    add_child(visual)
+
+
+func _sign(text: String, pos: Vector3) -> void:
+    var label := Label3D.new()
+    label.text = text
+    label.font_size = 64
+    label.pixel_size = 0.025
+    label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+    label.position = pos
+    add_child(label)
+
+
+func _build_course() -> void:
+    var gray := Color(0.48, 0.50, 0.55)
+    var orange := Color(1.0, 0.45, 0.08)
+    var line := Color(0.55, 0.57, 0.62)
+    for i in range(-50, 51):
+        var width := 0.035 if i % 10 != 0 else 0.10
+        _mark(Vector3(float(i), 0.012, 0), Vector3(width, 0.015, 100), line)
+        _mark(Vector3(0, 0.022, float(i)), Vector3(100, 0.015, width), line)
+    for side in [-1, 1]:
+        _mark(Vector3(side * 49.8, 0.04, 0), Vector3(0.25, 0.02, 100), orange)
+        _mark(Vector3(0, 0.04, side * 49.8), Vector3(100, 0.02, 0.25), orange)
+    _sign("100 × 100 м / сетка 1 м", Vector3(0, 2, 46))
+
+    # Лестница и верхняя площадка.
+    for i in range(10):
+        var h := float(i + 1) * 0.3
+        _block(Vector3(-20, h / 2, -15 - i * 0.6), Vector3(6, h, 0.6), gray)
+    _block(Vector3(-20, 1.5, -25), Vector3(12, 3, 8), gray)
+    _mark(Vector3(-20, 3.02, -21.2), Vector3(12, 0.03, 0.3), orange)
+    _sign("Лестница / 3 м", Vector3(-20, 5, -25))
+
+    # Независимые наклонные поверхности.
+    for i in range(3):
+        var angle: float = [15.0, 30.0, 40.0][i]
+        var length := 12.0
+        var height := sin(deg_to_rad(angle)) * length
+        var x := 10.0 + i * 12.0
+        _block(Vector3(x, height / 2 + 0.25, -33), Vector3(8, 0.5, length), gray, angle)
+        _sign("%d°" % int(angle), Vector3(x, height + 1.5, -37))
+
+    # Стены и проходы лабиринта.
+    for i in range(4):
+        var z := 9.0 + i * 7.0
+        var x := -34.0 if i % 2 == 0 else -25.0
+        _block(Vector3(x, 1.5, z), Vector3(18, 3, 0.6), gray)
+    _block(Vector3(-44, 1.5, 20), Vector3(0.6, 3, 28), gray)
+    _block(Vector3(-15, 1.5, 20), Vector3(0.6, 3, 28), gray)
+    _sign("Лабиринт", Vector3(-30, 5, 20))
+
+    # Ворота и препятствия различной высоты.
+    for x in [-42.0, -36.0]:
+        _block(Vector3(x, 2, -12), Vector3(1, 4, 1), gray)
+    _block(Vector3(-39, 4, -12), Vector3(7, 0.7, 1), orange)
+    for i in range(5):
+        var h := float(i + 1)
+        _block(Vector3(-40 + i * 4, h / 2, -40), Vector3(2, h, 2), gray)
+    for i in range(4):
+        var h := float(i + 1) * 0.6
+        _block(Vector3(14 + i * 5, h / 2, 34), Vector3(4, h, 4), gray)
+
+    # Водная зона: визуальный бассейн с приподнятым мостом.
+    _mark(Vector3(32, 0.06, 3), Vector3(22, 0.04, 18), Color(0.08, 0.38, 0.55))
+    for z in [-6.0, 12.0]:
+        _block(Vector3(32, 0.3, z), Vector3(23, 0.6, 0.5), gray)
+    for x in [21.0, 43.0]:
+        _block(Vector3(x, 0.3, 3), Vector3(0.5, 0.6, 18), gray)
+    _block(Vector3(32, 0.8, 3), Vector3(24, 0.5, 4), gray)
+    for z in [1.1, 4.9]:
+        _mark(Vector3(32, 1.07, z), Vector3(24, 0.03, 0.15), orange)
+    _sign("Бассейн / мост", Vector3(32, 3, 3))
+
+    # Стартовая и испытательные площадки (пока без игровой механики).
+    _mark(Vector3(0, 0.05, 0), Vector3(5, 0.03, 5), orange)
+    _sign("Старт", Vector3(0, 2, 0))
+    _mark(Vector3(30, 0.05, 23), Vector3(8, 0.03, 6), orange)
+    _sign("Ускорение >>>", Vector3(30, 2, 23))
+    _block(Vector3(10, 0.25, 23), Vector3(8, 0.5, 8), gray)
+    _mark(Vector3(10, 0.52, 23), Vector3(6, 0.03, 6), orange)
+    _sign("Прыжки", Vector3(10, 2, 23))
